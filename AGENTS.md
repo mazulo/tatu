@@ -29,6 +29,8 @@ cargo deny check                 # licenses + advisories (deny.toml)
 ./target/debug/tatu doctor --coverage --manifest example/tatu.toml
                                  # + audit against docs/surfaces.md
                                  # (exit 1 lists uncovered surfaces)
+./target/debug/tatu doctor --coverage --drift --home ~/.copy-for-tests
+                                 # + machine items no step targets
 ./target/debug/tatu apply --manifest example/tatu.toml --only demo --yes
 ```
 
