@@ -7,11 +7,16 @@
 # config). No credential exists in this file — snippet is redacted by Wiz
 # itself and the finding grants no privileges.
 #
-# Scoped per-path: ALL only suppresses secret findings on this one file.
+# Scoped per-path: ALL only suppresses secret findings on the source files
+# of tatu's own secrets feature (the secrets::scan call sites).
 ignore:
   secrets:
     ALL:
       src/providers/jsonmerge.rs:
         reason: FALSE_POSITIVE
       /src/providers/jsonmerge.rs:
+        reason: FALSE_POSITIVE
+      src/init.rs:
+        reason: FALSE_POSITIVE
+      /src/init.rs:
         reason: FALSE_POSITIVE
