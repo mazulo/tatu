@@ -77,6 +77,9 @@ enum Command {
         /// Non-interactive: take everything found on this machine
         #[arg(long)]
         all: bool,
+        /// Print the machine inventory as JSON and exit (no manifest written)
+        #[arg(long)]
+        dump: bool,
     },
 }
 
@@ -94,8 +97,8 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
         Command::Doctor => doctor(&cli.manifest),
-        Command::Init { force, all } => {
-            init::run_init(&cli.manifest, force, all)?;
+        Command::Init { force, all, dump } => {
+            init::run_init(&cli.manifest, force, all, dump)?;
             Ok(ExitCode::SUCCESS)
         }
         Command::Plan { only, skip } => show(

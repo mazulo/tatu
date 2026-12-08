@@ -102,6 +102,19 @@ pub enum Provider {
         /// Destination directory (supports `~`).
         target: String,
     },
+    Cron {
+        /// Full crontab lines (`schedule command...`) managed inside the
+        /// marked tatu block.
+        #[serde(default)]
+        entries: Vec<String>,
+    },
+    Launchd {
+        /// launchd job label (matches the plist filename and its Label key).
+        label: String,
+        /// Source plist, relative to the manifest's directory. `$HOME` is
+        /// expanded at apply time — plists do not expand `~`.
+        source: String,
+    },
 }
 
 fn default_true() -> bool {
@@ -121,6 +134,8 @@ impl Provider {
             Provider::File { .. } => "file",
             Provider::GitRepo { .. } => "git_repo",
             Provider::Dir { .. } => "dir",
+            Provider::Cron { .. } => "cron",
+            Provider::Launchd { .. } => "launchd",
         }
     }
 }
