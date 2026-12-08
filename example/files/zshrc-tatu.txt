@@ -1,0 +1,2 @@
+# ~/.local/bin on PATH for user-installed CLIs (uv, claude, cursor, skills)
+export PATH="$HOME/.local/bin:$PATH"

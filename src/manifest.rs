@@ -30,6 +30,15 @@ pub struct Step {
     pub provider: Provider,
 }
 
+/// How the `file` provider writes its target.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FileMode {
+    #[default]
+    Block,
+    Whole,
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "provider", rename_all = "snake_case")]
 pub enum Provider {
@@ -50,6 +59,43 @@ pub enum Provider {
         #[serde(default)]
         files: Vec<String>,
     },
+    ClaudeMarketplace {
+        /// GitHub repo of the marketplace, `owner/repo` or a full URL.
+        repo: String,
+        /// Optional expected marketplace name; when set, a registration under
+        /// that name pointing at a different repo is reported as drift.
+        #[serde(default)]
+        name: Option<String>,
+    },
+    ClaudePlugin {
+        plugin: String,
+        marketplace: String,
+        #[serde(default = "default_true")]
+        enable: bool,
+    },
+    JsonMerge {
+        /// Target file (supports `~`).
+        target: String,
+        /// Source JSON object, relative to the manifest's directory.
+        source: String,
+    },
+    File {
+        source: String,
+        target: String,
+        #[serde(default)]
+        mode: FileMode,
+        #[serde(default)]
+        force: bool,
+    },
+    GitRepo {
+        url: String,
+        /// Destination path (supports `~`).
+        path: String,
+    },
+}
+
+fn default_true() -> bool {
+    true
 }
 
 impl Provider {
@@ -59,6 +105,11 @@ impl Provider {
             Provider::BrewPkg { .. } => "brew_pkg",
             Provider::Cask { .. } => "cask",
             Provider::Cmd { .. } => "cmd",
+            Provider::ClaudeMarketplace { .. } => "claude_marketplace",
+            Provider::ClaudePlugin { .. } => "claude_plugin",
+            Provider::JsonMerge { .. } => "json_merge",
+            Provider::File { .. } => "file",
+            Provider::GitRepo { .. } => "git_repo",
         }
     }
 }
