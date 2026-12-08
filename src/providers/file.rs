@@ -187,4 +187,61 @@ impl Provider for FileProvider {
             FileMode::Whole => self.apply_whole(status),
         }
     }
+
+    fn remove(
+        &self,
+        opts: &crate::provider::RemoveOptions,
+    ) -> Result<crate::provider::RemoveOutcome> {
+        use crate::provider::RemoveOutcome;
+        match self.mode {
+            FileMode::Block => {
+                let Some(text) = self.read_target()? else {
+                    return Ok(RemoveOutcome::Missing("target absent".into()));
+                };
+                let open = self.open_marker();
+                let close = self.close_marker();
+                let Some((start, _close_at, close_end)) = find_block(&text, &open, &close) else {
+                    return Ok(RemoveOutcome::Missing("no managed block".into()));
+                };
+                let plan = format!("strip managed block from {}", self.target.display());
+                if !opts.execute {
+                    return Ok(RemoveOutcome::Removed(plan));
+                }
+                let before = &text[..start];
+                let after = &text[close_end..];
+                // collapse the seam newline the block left behind
+                let after = if before.ends_with('\n') {
+                    after.strip_prefix('\n').unwrap_or(after)
+                } else {
+                    after
+                };
+                let new_text = format!("{before}{after}");
+                if new_text.trim().is_empty() {
+                    std::fs::remove_file(&self.target)?;
+                } else {
+                    fsutil::atomic_write(&self.target, new_text.as_bytes())?;
+                }
+                Ok(RemoveOutcome::Removed(plan))
+            }
+            FileMode::Whole => {
+                if !self.target.exists() {
+                    return Ok(RemoveOutcome::Missing("target absent".into()));
+                }
+                let current = self.read_target()?.unwrap_or_default();
+                let content = self.content()?;
+                if current != content {
+                    return Ok(RemoveOutcome::Left(format!(
+                        "{} diverged from the shipped content; kept — delete it manually if you really want it gone",
+                        self.target.display()
+                    )));
+                }
+                let plan = format!("delete {}", self.target.display());
+                if !opts.execute {
+                    return Ok(RemoveOutcome::Removed(plan));
+                }
+                std::fs::remove_file(&self.target)?;
+                Ok(RemoveOutcome::Removed(plan))
+            }
+        }
+    }
 }

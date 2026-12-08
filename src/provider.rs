@@ -81,6 +81,38 @@ pub trait Provider: std::fmt::Debug {
         let _ = dry_run;
         Ok(UpdateOutcome::NotUpdatable)
     }
+
+    /// Remove what this step owns from the machine (`tatu uninstall`).
+    /// Ownership is derived from live state (managed markers, content
+    /// match), never from the journal. In a plan pass (`execute: false`)
+    /// the provider reports what it would do and mutates nothing.
+    fn remove(&self, opts: &RemoveOptions) -> Result<RemoveOutcome> {
+        let _ = opts;
+        Ok(RemoveOutcome::Left(
+            "provider owns nothing removable".to_string(),
+        ))
+    }
+}
+
+/// Options for remove().
+#[derive(Debug, Clone, Copy)]
+pub struct RemoveOptions {
+    /// False = plan pass: report what remove would do, mutate nothing.
+    pub execute: bool,
+    /// Also uninstall brew packages/casks (off by default: removal can
+    /// break things that depend on them).
+    pub packages: bool,
+}
+
+/// What `tatu uninstall` did (or would do) for one step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RemoveOutcome {
+    /// Removed (or would remove, in a plan pass); carries what happened.
+    Removed(String),
+    /// Nothing owned on the machine: absent, or no managed block.
+    Missing(String),
+    /// Deliberately kept, with the reason.
+    Left(String),
 }
 
 /// What `tatu update` did for one step.
