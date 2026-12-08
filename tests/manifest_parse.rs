@@ -86,14 +86,14 @@ fn rejects_unknown_dependency() {
 fn rejects_dependency_cycle() {
     let text = "schema_version = 1\n[[step]]\nid = \"a\"\ngroup = \"g\"\nafter = [\"b\"]\nprovider = \"cask\"\nname = \"x\"\n[[step]]\nid = \"b\"\ngroup = \"g\"\nafter = [\"a\"]\nprovider = \"cask\"\nname = \"y\"\n";
     let m = parse(text);
-    let err = plan::resolve(&m, None, None).unwrap_err();
+    let err = plan::resolve(&m, std::path::Path::new("."), None, None).unwrap_err();
     assert!(matches!(err, ManifestError::Cycle(_)), "got {err:?}");
 }
 
 #[test]
 fn resolve_orders_and_filters_by_group() {
     let m = parse(GOOD);
-    let all = plan::resolve(&m, None, None).unwrap();
+    let all = plan::resolve(&m, std::path::Path::new("."), None, None).unwrap();
     let ids: Vec<&str> = all.iter().map(|p| p.step.id.as_str()).collect();
     // tap-commure must come before pkg-gh despite declaration order allowing it
     assert!(
@@ -102,11 +102,23 @@ fn resolve_orders_and_filters_by_group() {
     );
     assert_eq!(all.len(), 4);
 
-    let only = plan::resolve(&m, Some(&["demo".to_string()]), None).unwrap();
+    let only = plan::resolve(
+        &m,
+        std::path::Path::new("."),
+        Some(&["demo".to_string()]),
+        None,
+    )
+    .unwrap();
     assert_eq!(only.len(), 1);
     assert_eq!(only[0].step.id, "demo-echo");
 
-    let skip = plan::resolve(&m, None, Some(&["brew".to_string()])).unwrap();
+    let skip = plan::resolve(
+        &m,
+        std::path::Path::new("."),
+        None,
+        Some(&["brew".to_string()]),
+    )
+    .unwrap();
     assert_eq!(skip.len(), 1);
     assert_eq!(skip[0].step.id, "demo-echo");
 }

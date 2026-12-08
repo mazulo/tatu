@@ -3,8 +3,13 @@
 use crate::manifest::{Manifest, ManifestError, Step};
 use crate::provider::Provider;
 use crate::providers::brew::{BrewPkg, BrewTap, Cask};
+use crate::providers::claude::{ClaudeMarketplace, ClaudePlugin};
 use crate::providers::cmd::Cmd;
+use crate::providers::file::FileProvider;
+use crate::providers::gitrepo::GitRepo;
+use crate::providers::jsonmerge::JsonMerge;
 use std::collections::HashSet;
+use std::path::Path;
 
 #[derive(Debug)]
 pub struct Planned {
@@ -13,9 +18,11 @@ pub struct Planned {
 }
 
 /// Resolve the selected, dependency-ordered steps from the manifest.
-/// `only` keeps only the listed groups; `skip` removes them.
+/// `only` keeps only the listed groups; `skip` removes them. `base` is the
+/// manifest's directory, used to resolve relative `source` paths.
 pub fn resolve(
     m: &Manifest,
+    base: &Path,
     only: Option<&[String]>,
     skip: Option<&[String]>,
 ) -> Result<Vec<Planned>, ManifestError> {
@@ -31,12 +38,12 @@ pub fn resolve(
         .into_iter()
         .map(|s| Planned {
             step: s.clone(),
-            provider: build(&s.provider),
+            provider: build(&s.provider, base, &s.id),
         })
         .collect())
 }
 
-fn build(p: &crate::manifest::Provider) -> Box<dyn Provider> {
+fn build(p: &crate::manifest::Provider, base: &Path, step_id: &str) -> Box<dyn Provider> {
     use crate::manifest::Provider as P;
     match p {
         P::BrewTap { name } => Box::new(BrewTap { name: name.clone() }),
@@ -50,6 +57,34 @@ fn build(p: &crate::manifest::Provider) -> Box<dyn Provider> {
             check: check.clone(),
             files: files.clone(),
         }),
+        P::ClaudeMarketplace { repo, name } => {
+            Box::new(ClaudeMarketplace::new(repo.clone(), name.clone()))
+        }
+        P::ClaudePlugin {
+            plugin,
+            marketplace,
+            enable,
+        } => Box::new(ClaudePlugin::new(
+            plugin.clone(),
+            marketplace.clone(),
+            *enable,
+        )),
+        P::JsonMerge { target, source } => {
+            Box::new(JsonMerge::new(target.clone(), base.join(source)))
+        }
+        P::File {
+            source,
+            target,
+            mode,
+            force,
+        } => Box::new(FileProvider::new(
+            base.join(source),
+            target.clone(),
+            *mode,
+            *force,
+            step_id.to_string(),
+        )),
+        P::GitRepo { url, path } => Box::new(GitRepo::new(url.clone(), path.clone())),
     }
 }
 

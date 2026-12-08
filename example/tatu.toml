@@ -1,6 +1,6 @@
 schema_version = 1
 
-# --- brew -----------------------------------------------------------------
+# --- brew ------------------------------------------------------------------
 
 [[step]]
 id = "tap-commure"
@@ -29,7 +29,52 @@ group = "brew"
 provider = "cask"
 name = "1password-cli"
 
-# --- demo (delete me) ------------------------------------------------------
+# --- claude plugins ----------------------------------------------------------
+
+[[step]]
+id = "claude-mp-official"
+group = "claude"
+provider = "claude_marketplace"
+repo = "anthropics/claude-plugins-official"
+name = "claude-plugins-official"
+
+[[step]]
+id = "claude-plugin-commit-commands"
+group = "claude"
+after = ["claude-mp-official"]
+provider = "claude_plugin"
+plugin = "commit-commands"
+marketplace = "claude-plugins-official"
+enable = true
+
+# --- mcp config (guarded: refuses to run with Claude/Cursor open) -------------
+
+[[step]]
+id = "mcp-cursor-example"
+group = "mcp"
+provider = "json_merge"
+target = "~/.cursor/mcp.json"
+source = "files/cursor-mcp.json"
+
+# --- repos -------------------------------------------------------------------
+
+[[step]]
+id = "repo-agent-skills"
+group = "repos"
+provider = "git_repo"
+url = "https://github.com/getathelas/agent-skills.git"
+path = "~/dev/athelas/agent-skills"
+
+# --- dotfiles ----------------------------------------------------------------
+
+[[step]]
+id = "zshrc-local-bin"
+group = "files"
+provider = "file"
+source = "files/zshrc-tatu.txt"
+target = "~/.zshrc"
+
+# --- demo (safe to run) ------------------------------------------------------
 
 [[step]]
 id = "demo-hello"
