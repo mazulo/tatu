@@ -59,5 +59,9 @@ fn json_merge_caveats_flag_the_secret_paths() {
     };
     let caveats = jm.caveats();
     assert!(caveats[0].contains("mcpServers.g.env.my_token"));
-    assert!(caveats.iter().any(|c| c.contains("keep the manifest repo private")));
+    assert!(
+        caveats
+            .iter()
+            .any(|c| c.contains("keep the manifest repo private"))
+    );
 }
