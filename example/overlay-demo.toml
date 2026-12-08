@@ -1,0 +1,28 @@
+# Overlay layer for example/tatu.toml — the personal delta.
+#
+# Run: tatu plan --manifest example/tatu.toml --overlay example/overlay-demo.toml
+#
+# Semantics: steps REPLACE base steps with the same id; new ids append;
+# `remove` drops base steps this machine should not have. This is the M3
+# base+overlay mechanism in miniature — the base is what a team shares, the
+# overlay is what stays personal (or what a friend/new hire does NOT get).
+
+schema_version = 1
+
+# Not on this machine:
+remove = ["demo-hello"]
+
+# Replace the base step pkg-gh: same id, different policy (no auto-upgrade).
+[[step]]
+id = "pkg-gh"
+group = "brew"
+provider = "brew_pkg"
+name = "gh"
+upgrade = false
+
+# A step only this machine has:
+[[step]]
+id = "cask-raycast"
+group = "brew"
+provider = "cask"
+name = "raycast"
