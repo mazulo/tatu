@@ -69,6 +69,7 @@ what you don't mark doesn't exist.
 | `tatu plan` | Reviews drift without touching anything. Shows ok / missing / drift with the exact JSON paths that differ. |
 | `tatu apply` | Converges the machine. Checks run before every step, and cmd steps ask for confirmation before running. `--only brew,claude` / `--skip mcp` pick groups; `--dry-run` shows what would run; `--force` skips the running-app guard. |
 | `tatu update` | Pulls the latest upstream versions: `brew upgrade` for formulae with `upgrade = true` (pinned steps stay pinned), `claude plugin update` for healthy installs. Installs nothing, runs no cmd steps. |
+| `tatu uninstall` | Removes what the manifest ships — but only what tatu still owns: managed blocks, verbatim files, matching trees. Diverged files are kept with a reason, brew stays installed unless `--packages`. Without `--yes` it only prints what would go. |
 | `--overlay FILE` | Composes layers by step id (replace, add, `remove`), so one shared base serves a whole team while personal deltas stay personal. |
 
 A personal overlay is just a small file on top of the base:

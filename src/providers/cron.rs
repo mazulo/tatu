@@ -160,6 +160,39 @@ impl Provider for CronProvider {
         }
         Ok(())
     }
+
+    fn remove(
+        &self,
+        opts: &crate::provider::RemoveOptions,
+    ) -> Result<crate::provider::RemoveOutcome> {
+        use crate::provider::RemoveOutcome;
+        let Some(current) = read_crontab(&self.crontab_bin)? else {
+            return Ok(RemoveOutcome::Missing("no crontab".into()));
+        };
+        let Some((start, close_at)) = split_block(&current) else {
+            return Ok(RemoveOutcome::Missing(
+                "no tatu block in the crontab".into(),
+            ));
+        };
+        let plan = "strip the tatu block from the crontab (personal entries stay)".to_string();
+        if !opts.execute {
+            return Ok(RemoveOutcome::Removed(plan));
+        }
+        let new_crontab = format!("{}{}", &current[..start], &current[close_at..]);
+        let out = exec::run_bin_input(
+            &self.crontab_bin,
+            &["-"],
+            Some(&new_crontab),
+            Duration::from_secs(15),
+        )?;
+        if !out.success() {
+            bail!(
+                "`crontab -` failed: {}",
+                report::stderr_tail(&out.stderr, 200)
+            );
+        }
+        Ok(RemoveOutcome::Removed(plan))
+    }
 }
 
 fn block_text(entries: &[String]) -> String {

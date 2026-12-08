@@ -137,6 +137,11 @@ provider kinds); it drives `doctor --coverage` and the coverage test.
     never counts. Covered rows must have a SurfaceSpec; filesystem rows
     must also have a fixture item and a collector proof in
     tests/coverage.rs.
+13. **Uninstall derives ownership from live state.** `tatu uninstall`
+    removes only what tatu still owns (managed markers, exact content
+    match); diverged files are kept with a reason. The journal never
+    decides ownership. brew removal is opt-in (`--packages`); without
+    `--yes` uninstall is a plan pass.
 
 ## Adding a provider
 

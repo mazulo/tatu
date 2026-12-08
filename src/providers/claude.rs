@@ -133,6 +133,16 @@ impl Provider for ClaudeMarketplace {
         }
         Ok(())
     }
+
+    fn remove(
+        &self,
+        _opts: &crate::provider::RemoveOptions,
+    ) -> Result<crate::provider::RemoveOutcome> {
+        Ok(crate::provider::RemoveOutcome::Left(
+            "marketplace registration left; remove manually with `claude plugin marketplace remove`"
+                .to_string(),
+        ))
+    }
 }
 
 #[derive(Debug)]
@@ -277,5 +287,15 @@ impl Provider for ClaudePlugin {
             );
         }
         Ok(UpdateOutcome::Updated(format!("claude plugin update {id}")))
+    }
+
+    fn remove(
+        &self,
+        _opts: &crate::provider::RemoveOptions,
+    ) -> Result<crate::provider::RemoveOutcome> {
+        let id = self.id();
+        Ok(crate::provider::RemoveOutcome::Left(format!(
+            "plugin left installed; remove manually with `claude plugin uninstall {id}`"
+        )))
     }
 }
