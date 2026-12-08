@@ -127,6 +127,22 @@ impl Provider for JsonMerge {
         )
     }
 
+    fn caveats(&self) -> Vec<String> {
+        let Ok(desired) = self.desired() else {
+            return Vec::new();
+        };
+        let mut found = Vec::new();
+        crate::secrets::scan(&desired, "", &mut found);
+        found
+            .iter()
+            .take(3)
+            .map(|p| format!("plaintext-looking secret at {p}"))
+            .chain(std::iter::once(
+                "keep the manifest repo private; M2 moves these to op:// references".to_string(),
+            ))
+            .collect()
+    }
+
     fn check(&self) -> Result<CheckStatus> {
         let desired = self.desired()?;
         match self.current()? {
