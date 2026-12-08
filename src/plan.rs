@@ -85,6 +85,10 @@ fn build(p: &crate::manifest::Provider, base: &Path, step_id: &str) -> Box<dyn P
             step_id.to_string(),
         )),
         P::GitRepo { url, path } => Box::new(GitRepo::new(url.clone(), path.clone())),
+        P::Dir { source, target } => Box::new(crate::providers::dir::DirProvider::new(
+            base.join(source),
+            target.clone(),
+        )),
     }
 }
 
