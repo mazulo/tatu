@@ -4,6 +4,8 @@
 //! setup replication for Claude Code / Cursor.
 
 pub mod exec;
+pub mod flags;
+pub mod fsutil;
 pub mod journal;
 pub mod manifest;
 pub mod plan;

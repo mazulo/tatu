@@ -73,9 +73,15 @@ check = "grep -q tatu /tmp/tatu-demo"
 
 ## Status
 
-M0 skeleton: manifest schema (`schema_version` 1), `plan`/`diff`/`apply`/
-`doctor`, journal, `brew_tap`/`brew_pkg`/`cask`/`cmd` providers. See the
-roadmap in the project plan (M0 personal → M1 agent providers → M2 failure UX
-→ M3 org layers). Design was adversarially reviewed before implementation;
-the blockers (secret contract, drift-aware checks, concurrency with running
-CLIs, cmd policy) are incorporated into the provider design above.
+M0+M1: manifest schema (`schema_version` 1), `plan`/`diff`/`apply`/`doctor`,
+journal, and providers `brew_tap`/`brew_pkg`/`cask`/`cmd` (M0) plus
+`claude_marketplace`/`claude_plugin` (JSON-state checks, pre-login-safe apply),
+`json_merge` (value-drift checks, additive-only, guarded), `file`
+(managed-block), and `git_repo` (M1). See the roadmap in the project plan
+(M0 personal → M1 agent providers → M2 failure UX → M3 org layers). Design
+was adversarially reviewed before implementation; the blockers (secret
+contract, drift-aware checks, concurrency with running CLIs, cmd policy) are
+incorporated into the provider design above. Spikes:
+`docs/spikes/0001` (Claude plugin CLI on a fresh machine),
+`docs/spikes/0002` (Cursor Remote Rules are not replicable — use
+git_repo + symlinks instead).

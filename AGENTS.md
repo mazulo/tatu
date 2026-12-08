@@ -38,9 +38,19 @@ src/
   provider.rs   the Provider trait: check() -> CheckStatus, apply(&status)
   providers/
     brew.rs     brew_tap / brew_pkg / cask — convergent checks
+    claude.rs   claude_marketplace / claude_plugin — checks read plain JSON
+                (~/.claude/settings.json + installed_plugins.json); apply shells
+                to the claude CLI (idempotent, works pre-login — see
+                docs/spikes/0001)
+    jsonmerge.rs json_merge — deep-equal drift on values, additive-only merge,
+                atomic write + .tatu-bak backup, guarded while apps run
+    file.rs     file — managed-block insert (default) or whole-file with force
+    gitrepo.rs  git_repo — clone missing checkouts; never re-points remotes
     cmd.rs      arbitrary shell — deliberately second-class
   journal.rs    cmd-only cache: input hashes, failure semantics, atomic writes
   exec.rs       subprocess runner with timeouts + TATU_BREW_BIN override
+  fsutil.rs    atomic_write
+  flags.rs      --force runtime flag (guards)
   report.rs     plan tables, structured failure output, stderr tail truncation
   main.rs       clap CLI: plan / diff / apply / doctor
 ```
@@ -68,7 +78,20 @@ cmd steps. Exit code is non-zero when any step fails.
 5. **`schema_version` gates the format.** Bump it on breaking manifest changes
    and fail loudly on mismatches — old binaries must not mis-parse new
    manifests.
-6. **No new heavyweight dependencies** without an ADR. Current posture: no
+6. **`json_merge` is additive-only and guarded.** Check compares VALUES
+   (deep-equal), never just key presence; apply never removes keys the dev
+   added, writes atomically with a `.tatu-bak` backup, and refuses to run
+   while Claude Code or Cursor is open (they rewrite these files on exit) —
+   `--force` overrides.
+7. **`file` never silently overwrites dev-owned content.** Default mode
+   writes only inside `# >>> tatu:<id> >>>` managed markers; `whole` mode
+   requires `force = true` to replace a diverging target.
+8. **`git_repo` never re-points remotes or overwrites existing directories** —
+   drift that is not a plain missing checkout is a hard error.
+9. **Claude plugin state is read, not trusted.** Checks read the JSON state
+   files AND verify the payload directory exists on disk (registry rows can
+   lie). Apply uses the CLI, never hand-writes `~/.claude/settings.json`.
+10. **No new heavyweight dependencies** without an ADR. Current posture: no
    async runtime, no HTTP client, subprocess shelling only.
 
 ## Adding a provider

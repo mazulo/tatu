@@ -58,6 +58,9 @@ enum Command {
         /// Keep going after a failed step (default: stop)
         #[arg(long)]
         continue_on_error: bool,
+        /// Skip the running-app guard on guarded providers (json_merge)
+        #[arg(long)]
+        force: bool,
     },
     /// Check prerequisites and environment health
     Doctor,
@@ -85,6 +88,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             dry_run,
             yes,
             continue_on_error,
+            force,
         } => apply(
             &cli.manifest,
             only.as_deref(),
@@ -92,6 +96,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             dry_run,
             yes,
             continue_on_error,
+            force,
         ),
     }
 }
@@ -101,9 +106,18 @@ fn load_manifest(path: &PathBuf) -> Result<Manifest> {
     Ok(m)
 }
 
+/// The manifest's directory: where relative `source` paths resolve from.
+fn manifest_base(path: &PathBuf) -> PathBuf {
+    path.parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(|p| p.to_path_buf())
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
 fn show(path: &PathBuf, only: Option<&[String]>, skip: Option<&[String]>) -> Result<ExitCode> {
     let m = load_manifest(path)?;
-    let planned = plan::resolve(&m, only, skip).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let base = manifest_base(path);
+    let planned = plan::resolve(&m, &base, only, skip).map_err(|e| anyhow::anyhow!("{e}"))?;
     let mut rows = Vec::new();
     let mut failures = Vec::new();
     for p in &planned {
@@ -140,9 +154,12 @@ fn apply(
     dry_run: bool,
     yes: bool,
     continue_on_error: bool,
+    force: bool,
 ) -> Result<ExitCode> {
+    tatu::flags::set_force(force);
     let m = load_manifest(path)?;
-    let planned = plan::resolve(&m, only, skip).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let base = manifest_base(path);
+    let planned = plan::resolve(&m, &base, only, skip).map_err(|e| anyhow::anyhow!("{e}"))?;
     let state_path = journal::default_path();
     let mut jr = journal::Journal::load(&state_path);
     println!(
