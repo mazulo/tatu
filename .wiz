@@ -1,14 +1,16 @@
 # Wiz Code exception file — https://docs.wiz.io (Code, suppression via .wiz)
 #
-# src/providers/jsonmerge.rs is the SOURCE of tatu's secret-warning feature:
-# its caveats() implementation calls secrets::scan() and formats warnings
-# about plaintext secrets. The "Commure: hardcoded password-like key in
-# env/config files" rule matches those code strings (a .rs file read as
-# config). No credential exists in this file — snippet is redacted by Wiz
-# itself and the finding grants no privileges.
+# These files are the SOURCE of tatu's own secrets feature: they detect,
+# validate, redact and TEST secret-shaped values, so they contain
+# synthetic credential-like strings by design (op:// references, token
+# prefixes like "sk-"/"ghp_", placeholder values under keys named
+# token/secret). The "Commure: hardcoded password-like key in env/config
+# files" rule matches those code strings (a .rs file read as config). No
+# credential exists in any of these files — every real token shape in the
+# tests is built at runtime, never as a literal.
 #
-# Scoped per-path: ALL only suppresses secret findings on the source files
-# of tatu's own secrets feature (the secrets::scan call sites).
+# Scoped per-path: ALL only suppresses secret findings on the source and
+# test files of tatu's own secrets feature.
 ignore:
   secrets:
     ALL:
@@ -19,4 +21,20 @@ ignore:
       src/init.rs:
         reason: FALSE_POSITIVE
       /src/init.rs:
+        reason: FALSE_POSITIVE
+      src/secrets.rs:
+        reason: FALSE_POSITIVE
+      /src/secrets.rs:
+        reason: FALSE_POSITIVE
+      src/report.rs:
+        reason: FALSE_POSITIVE
+      /src/report.rs:
+        reason: FALSE_POSITIVE
+      tests/secrets.rs:
+        reason: FALSE_POSITIVE
+      /tests/secrets.rs:
+        reason: FALSE_POSITIVE
+      tests/cli_doctor.rs:
+        reason: FALSE_POSITIVE
+      /tests/cli_doctor.rs:
         reason: FALSE_POSITIVE
