@@ -10,7 +10,10 @@
 # tests is built at runtime, never as a literal.
 #
 # Scoped per-path: ALL only suppresses secret findings on the source and
-# test files of tatu's own secrets feature.
+# test files of tatu's own secrets feature. main.rs carries the doctor
+# --secrets section: the scanner flags its function calls and imports
+# (tatu::secrets::doctor_report, RefOutcome) as "complex passwords" —
+# rule CUSTOM-ba9bb14c reads the code line as a credential string.
 ignore:
   secrets:
     ALL:
@@ -37,4 +40,8 @@ ignore:
       tests/cli_doctor.rs:
         reason: FALSE_POSITIVE
       /tests/cli_doctor.rs:
+        reason: FALSE_POSITIVE
+      src/main.rs:
+        reason: FALSE_POSITIVE
+      /src/main.rs:
         reason: FALSE_POSITIVE
