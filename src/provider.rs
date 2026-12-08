@@ -60,6 +60,13 @@ pub trait Provider: std::fmt::Debug {
         None
     }
 
+    /// Warnings surfaced by plan/apply for this step (e.g. plaintext-secret
+    /// paths in the source). Not an error: the dev keeps the manifest repo
+    /// private — tatu just makes the responsibility visible.
+    fn caveats(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     fn check(&self) -> Result<CheckStatus>;
 
     /// `status` is the CheckStatus that triggered this apply, so providers can

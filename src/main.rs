@@ -137,6 +137,9 @@ fn show(path: &Path, only: Option<&[String]>, skip: Option<&[String]>) -> Result
                 hint: "check failed; run `tatu doctor`",
             }),
         }
+        for c in p.provider.caveats() {
+            println!("  ! {} ({}): {}", p.step.id, p.provider.kind(), c);
+        }
     }
     print_rows(&rows);
     if !failures.is_empty() {
@@ -198,6 +201,9 @@ fn apply(
         if status.is_ok() && !failed_before {
             println!("  ok       {} ({})", p.step.id, p.provider.kind());
             ok_skipped += 1;
+            for c in p.provider.caveats() {
+                println!("  !        {} caveat: {}", p.step.id, c);
+            }
             continue;
         }
 
