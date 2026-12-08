@@ -22,6 +22,20 @@ pub struct Manifest {
     /// layer's own steps merge in.
     #[serde(default)]
     pub remove: Vec<String>,
+    /// `[coverage]` — waivers for `doctor --coverage`, base manifest only.
+    #[serde(default)]
+    pub coverage: Option<CoverageCfg>,
+}
+
+/// The `[coverage]` manifest section.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CoverageCfg {
+    /// Catalog keys (docs/surfaces.md) this manifest deliberately does not
+    /// cover; `doctor --coverage` reports them as waived, not missing.
+    /// Unknown keys are an error — typos must not pass silently.
+    #[serde(default)]
+    pub waive: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -162,6 +176,8 @@ pub enum ManifestError {
         found: i64,
         base: i64,
     },
+    #[error("{overlay}: [coverage] belongs to the base manifest only")]
+    OverlayCoverage { overlay: String },
 }
 
 /// What one overlay layer did to the accumulated manifest.
@@ -217,6 +233,14 @@ impl Manifest {
                     overlay: overlay.to_path_buf(),
                     found: layer.schema_version,
                     base: merged.schema_version,
+                });
+            }
+            if layer.coverage.is_some() {
+                return Err(ManifestError::OverlayCoverage {
+                    overlay: overlay
+                        .file_name()
+                        .map(|n| n.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| overlay.to_string_lossy().into_owned()),
                 });
             }
             let name = overlay

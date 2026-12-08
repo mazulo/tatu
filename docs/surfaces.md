@@ -87,3 +87,7 @@ skipping silently; single-source rule for mirrored content.
    per-item: one convergent step on the path counts, and json_merge
    coverage is file-level (which subtree a source merges is the source
    file's business). Per-item drift is what `plan` and `init --dump` show.
+   A manifest may waive surfaces it deliberately does not cover with
+   `[coverage] waive = ["claude.crontab"]` (base manifest only; unknown
+   keys are an error). `doctor --coverage --drift` crosses the catalog
+   with the collector: machine items no step targets, per surface.
