@@ -5,19 +5,19 @@ use tatu::secrets::scan;
 fn scan_flags_plaintext_secrets_with_exact_paths() {
     let v = json!({
         "mcpServers": {
-            "grafana": {
+            "example-a": {
                 "env": {
-                    "GRAFANA_SERVICE_ACCOUNT_TOKEN": "plain-value-not-a-real-credential",
+                    "my_token": "plain-value-not-a-real-credential",
                     "REGION": "us-central1"
                 }
             },
-            "sentry": {
+            "example-b": {
                 "env": {
-                    "SENTRY_TOKEN": "op://Private/sentry/token",
-                    "OTHER_TOKEN": "${SENTRY_TOKEN}",
-                    "DOLLAR_TOKEN": "$MY_TOKEN",
+                    "my_secret": "op://vault/item/field",
+                    "other_field": "${MY_FIELD}",
+                    "dollar_field": "$MY_FIELD",
                     "FLAG": "true",
-                    "EMPTY_TOKEN": ""
+                    "EMPTY_FIELD": ""
                 }
             }
         }
@@ -25,23 +25,20 @@ fn scan_flags_plaintext_secrets_with_exact_paths() {
     let mut out = Vec::new();
     scan(&v, "", &mut out);
     assert_eq!(out.len(), 1, "got {out:?}");
-    assert_eq!(
-        out[0],
-        "mcpServers.grafana.env.GRAFANA_SERVICE_ACCOUNT_TOKEN"
-    );
+    assert_eq!(out[0], "mcpServers.example-a.env.my_token");
 }
 
 #[test]
 fn scan_descends_into_arrays_and_nested_keys() {
     let v = json!({
         "servers": [
-            {"name": "a", "password": "plain-text-value"},
-            {"name": "b", "password": ""}
+            {"name": "a", "my_password": "plain-text-value"},
+            {"name": "b", "my_password": ""}
         ]
     });
     let mut out = Vec::new();
     scan(&v, "", &mut out);
-    assert_eq!(out, vec!["servers[0].password".to_string()]);
+    assert_eq!(out, vec!["servers[0].my_password".to_string()]);
 }
 
 #[test]
@@ -53,7 +50,7 @@ fn json_merge_caveats_flag_the_secret_paths() {
     let source = dir.path().join("desired.json");
     std::fs::write(
         &source,
-        r#"{"mcpServers": {"g": {"env": {"TOKEN_X": "plain-value"}}}}"#,
+        r#"{"mcpServers": {"g": {"env": {"my_token": "plain-value"}}}}"#,
     )
     .unwrap();
     let jm = JsonMerge {
@@ -61,10 +58,6 @@ fn json_merge_caveats_flag_the_secret_paths() {
         source,
     };
     let caveats = jm.caveats();
-    assert!(caveats[0].contains("mcpServers.g.env.TOKEN_X"));
-    assert!(
-        caveats
-            .iter()
-            .any(|c| c.contains("keep the manifest repo private"))
-    );
+    assert!(caveats[0].contains("mcpServers.g.env.my_token"));
+    assert!(caveats.iter().any(|c| c.contains("keep the manifest repo private")));
 }
