@@ -19,6 +19,11 @@ fn sel() -> Selection {
         ],
         claude_mcp: vec!["grafana".into()],
         cursor_mcp: vec![],
+        cursor_rules: vec![("token-stack.mdc".into(), "/x/rules/token-stack.mdc".into())],
+        cursor_commands: vec![("start.md".into(), "/x/commands/start.md".into())],
+        claude_commands: vec![],
+        cursor_skills: vec![("draft".into(), "/x/skills/draft".into())],
+        claude_skills: vec![("draft".into(), "/y/skills/draft".into())],
     }
 }
 
@@ -29,7 +34,8 @@ fn rendered_manifest_parses_and_models_the_selection() {
     let m: Manifest = toml::from_str(&text).unwrap();
     assert_eq!(m.schema_version, 1);
     // 2 taps + 3 formulae + 1 cask + 1 marketplace + 2 plugins + 1 mcp
-    assert_eq!(m.steps.len(), 10);
+    // + 1 rule + 1 command + 2 skills
+    assert_eq!(m.steps.len(), 14);
 
     // tap-qualified formula whose tap IS selected gets the after link
     let k9s = m
@@ -76,6 +82,53 @@ fn rendered_manifest_parses_and_models_the_selection() {
     }
     // no cursor mcp step when none selected
     assert!(m.steps.iter().all(|x| x.id != "mcp-cursor"));
+
+    // rules and commands become whole-file steps with force
+    let rule = m
+        .steps
+        .iter()
+        .find(|x| x.id == "rule-cursor-token-stack-mdc")
+        .unwrap();
+    match &rule.provider {
+        tatu::manifest::Provider::File {
+            source,
+            target,
+            mode,
+            force,
+        } => {
+            assert_eq!(source, "files/cursor-rules/token-stack.mdc");
+            assert_eq!(target, "~/.cursor/rules/token-stack.mdc");
+            assert_eq!(*mode, tatu::manifest::FileMode::Whole);
+            assert!(*force);
+        }
+        other => panic!("expected File, got {other:?}"),
+    }
+    assert!(m.steps.iter().any(|x| x.id == "command-cursor-start-md"));
+
+    // personal skills become dir steps, one per host copy
+    let skill = m
+        .steps
+        .iter()
+        .find(|x| x.id == "skill-cursor-draft")
+        .unwrap();
+    match &skill.provider {
+        tatu::manifest::Provider::Dir { source, target } => {
+            assert_eq!(source, "files/skills/cursor/draft");
+            assert_eq!(target, "~/.cursor/skills/draft");
+        }
+        other => panic!("expected Dir, got {other:?}"),
+    }
+    let skill_claude = m
+        .steps
+        .iter()
+        .find(|x| x.id == "skill-claude-draft")
+        .unwrap();
+    match &skill_claude.provider {
+        tatu::manifest::Provider::Dir { target, .. } => {
+            assert_eq!(target, "~/.claude/skills/draft");
+        }
+        other => panic!("expected Dir, got {other:?}"),
+    }
 }
 
 #[test]
@@ -87,6 +140,12 @@ fn colliding_slugs_get_unique_ids() {
     s.marketplaces = vec![];
     s.plugins = vec![];
     s.claude_mcp = vec![];
+    s.cursor_mcp = vec![];
+    s.cursor_rules = vec![];
+    s.cursor_commands = vec![];
+    s.claude_commands = vec![];
+    s.cursor_skills = vec![];
+    s.claude_skills = vec![];
     let text = render(&s);
     let m: Manifest = toml::from_str(&text).unwrap();
     assert_eq!(m.steps.len(), 2);
