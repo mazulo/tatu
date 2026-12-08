@@ -1,5 +1,6 @@
 //! Plan resolution: validate, filter by group, order by dependencies.
 
+use crate::exec;
 use crate::manifest::{Manifest, ManifestError, Step};
 use crate::provider::Provider;
 use crate::providers::brew::{BrewPkg, BrewTap, Cask};
@@ -88,6 +89,14 @@ fn build(p: &crate::manifest::Provider, base: &Path, step_id: &str) -> Box<dyn P
         P::Dir { source, target } => Box::new(crate::providers::dir::DirProvider::new(
             base.join(source),
             target.clone(),
+        )),
+        P::Cron { entries } => Box::new(crate::providers::cron::CronProvider {
+            entries: entries.clone(),
+            crontab_bin: exec::resolve("crontab"),
+        }),
+        P::Launchd { label, source } => Box::new(crate::providers::launchd::LaunchdProvider::new(
+            label.clone(),
+            base.join(source),
         )),
     }
 }
