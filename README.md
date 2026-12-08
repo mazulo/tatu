@@ -46,14 +46,47 @@ $ tatu apply --manifest tatu.toml
 applied 12, already ok 182, failed 0
 ```
 
+## Try it
+
+```bash
+git clone git@github.com:getathelas/tatu.git && cd tatu
+cargo install --path .
+tatu doctor                                # probes brew, gh, op, claude, cursor, PATH
+tatu plan --manifest example/tatu.toml     # read-only, runs against the example
+```
+
+Doctor tells you what's missing before anything runs. The example manifest
+is checked in, so plan is completely safe to try. After that, `tatu init`
+builds a manifest from your own machine: everything it lists is a checkbox,
+what you don't mark doesn't exist.
+
 ## The loop
 
 | Command | What it does |
 |---|---|
-| `tatu init` | Scans a real machine and builds the manifest. One checkbox list per category (rules, commands, skills, hooks, agents, launchd, crontab), searchable. Only what you mark becomes a step. |
+| `tatu init` | Scans a real machine and builds the manifest. One checkbox list per category (rules, commands, skills, hooks, agents, launchd, crontab), searchable. Only what you mark becomes a step. `--all` skips prompts, `--force` overwrites, `--dump` prints the inventory as JSON. |
+| `tatu doctor` | Checks prerequisites and environment health before you invest time in a run. |
 | `tatu plan` | Reviews drift without touching anything. Shows ok / missing / drift with the exact JSON paths that differ. |
-| `tatu apply` | Converges the machine. Checks run before every step, and cmd steps ask for confirmation before running. |
+| `tatu apply` | Converges the machine. Checks run before every step, and cmd steps ask for confirmation before running. `--only brew,claude` / `--skip mcp` pick groups; `--dry-run` shows what would run; `--force` skips the running-app guard. |
 | `--overlay FILE` | Composes layers by step id (replace, add, `remove`), so one shared base serves a whole team while personal deltas stay personal. |
+
+A personal overlay is just a small file on top of the base:
+
+```toml
+# mine.toml: my delta on the team base
+remove = ["demo-hello"]          # not on my machine
+
+[[step]]
+id = "pkg-gh"                    # replaces the base step with this id
+group = "brew"
+provider = "brew_pkg"
+name = "gh"
+upgrade = false
+```
+
+```bash
+tatu apply --manifest base.toml --overlay mine.toml
+```
 
 ## What it manages
 
