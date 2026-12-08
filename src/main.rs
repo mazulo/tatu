@@ -67,7 +67,11 @@ enum Command {
         force: bool,
     },
     /// Check prerequisites and environment health
-    Doctor,
+    Doctor {
+        /// Also audit the manifest against the catalog in docs/surfaces.md
+        #[arg(long)]
+        coverage: bool,
+    },
     /// Scan this machine and interactively compose a manifest
     /// (checkbox per category; --all skips prompts)
     Init {
@@ -96,7 +100,7 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
-        Command::Doctor => doctor(&cli.manifest),
+        Command::Doctor { coverage } => doctor(&cli.manifest, &cli.overlays, coverage),
         Command::Init { force, all, dump } => {
             init::run_init(&cli.manifest, force, all, dump)?;
             Ok(ExitCode::SUCCESS)
@@ -325,7 +329,7 @@ fn apply(
     Ok(ExitCode::SUCCESS)
 }
 
-fn doctor(manifest_path: &Path) -> Result<ExitCode> {
+fn doctor(manifest_path: &Path, overlays: &[PathBuf], coverage: bool) -> Result<ExitCode> {
     println!("tatu doctor");
     let mut problems = 0;
     for bin in [
@@ -363,6 +367,33 @@ fn doctor(manifest_path: &Path) -> Result<ExitCode> {
     } else {
         println!("  {:<8} MISSING — ~/.local/bin is not on PATH", "PATH");
         problems += 1;
+    }
+    if coverage {
+        println!("  coverage (catalog: docs/surfaces.md)");
+        match load_layers(manifest_path, overlays) {
+            Ok((m, _)) => {
+                let rows = tatu::coverage::report(&m).map_err(|e| anyhow::anyhow!("{e}"))?;
+                let mut missing = 0;
+                for row in &rows {
+                    if row.covered {
+                        println!(
+                            "    {:<26} ok       {}",
+                            row.entry.key,
+                            row.covering.join(", ")
+                        );
+                    } else {
+                        println!("    {:<26} MISSING  {}", row.entry.key, row.entry.surface);
+                        missing += 1;
+                    }
+                }
+                println!("    {} covered, {missing} missing", rows.len() - missing);
+                problems += missing;
+            }
+            Err(e) => {
+                println!("    ERROR loading manifest layers: {e:#}");
+                problems += 1;
+            }
+        }
     }
     Ok(if problems == 0 {
         ExitCode::SUCCESS
