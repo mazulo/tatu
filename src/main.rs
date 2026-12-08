@@ -115,6 +115,10 @@ enum Command {
         /// json_merge sources and live targets
         #[arg(long)]
         secrets: bool,
+        /// Validate access and identity for real (gh, op, git, ssh) and
+        /// print the manual checklist for what no CLI can check
+        #[arg(long)]
+        access: bool,
         /// Home dir to scan for --drift (default $HOME)
         #[arg(long, value_name = "DIR")]
         home: Option<PathBuf>,
@@ -175,8 +179,17 @@ fn run(cli: Cli) -> Result<ExitCode> {
             coverage,
             drift,
             secrets,
+            access,
             home,
-        } => doctor(&cli.manifest, &cli.overlays, coverage, drift, secrets, home),
+        } => doctor(
+            &cli.manifest,
+            &cli.overlays,
+            coverage,
+            drift,
+            secrets,
+            access,
+            home,
+        ),
         Command::Init { force, all, dump } => {
             init::run_init(&cli.manifest, force, all, dump)?;
             Ok(ExitCode::SUCCESS)
@@ -659,6 +672,7 @@ fn doctor(
     coverage: bool,
     drift: bool,
     secrets: bool,
+    access: bool,
     home: Option<PathBuf>,
 ) -> Result<ExitCode> {
     println!("tatu doctor");
@@ -794,6 +808,24 @@ fn doctor(
                 problems += 1;
             }
         }
+    }
+    if access {
+        println!("  access (identity and logins)");
+        let rows = tatu::access::run_checks();
+        for row in &rows {
+            match &row.status {
+                tatu::access::AccessStatus::Ok(what) => {
+                    println!("    {:<10} ok        {what}", row.name)
+                }
+                tatu::access::AccessStatus::Manual(what) => {
+                    println!("    {:<10} checklist {what}", row.name)
+                }
+                tatu::access::AccessStatus::Fail(what) => {
+                    println!("    {:<10} MISSING   {what}", row.name);
+                }
+            }
+        }
+        problems += rows.iter().filter(|r| r.is_problem()).count();
     }
     Ok(if problems == 0 {
         ExitCode::SUCCESS
