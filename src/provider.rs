@@ -72,4 +72,26 @@ pub trait Provider: std::fmt::Debug {
     /// `status` is the CheckStatus that triggered this apply, so providers can
     /// act differently on Missing (install) vs Drift (upgrade).
     fn apply(&self, status: &CheckStatus) -> Result<()>;
+
+    /// Pull the latest upstream version (`tatu update`). Providers with no
+    /// version concept keep the default. `cmd` never updates: it is not
+    /// convergent and targets nothing. With `dry_run` the provider reports
+    /// what it WOULD do without touching anything.
+    fn update(&self, dry_run: bool) -> Result<UpdateOutcome> {
+        let _ = dry_run;
+        Ok(UpdateOutcome::NotUpdatable)
+    }
+}
+
+/// What `tatu update` did for one step.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateOutcome {
+    /// The provider has no version concept (taps, files, cmd steps).
+    NotUpdatable,
+    /// A version policy pins this step: upgrade = false (brew) and friends.
+    Pinned(String),
+    /// Already at the latest known version.
+    Latest(String),
+    /// Updated; carries what ran.
+    Updated(String),
 }
