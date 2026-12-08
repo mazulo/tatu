@@ -32,6 +32,9 @@ cargo deny check                 # licenses + advisories (deny.toml)
 ./target/debug/tatu doctor --coverage --drift --home ~/.copy-for-tests
                                  # + machine items no step targets
 ./target/debug/tatu apply --manifest example/tatu.toml --only demo --yes
+./target/debug/tatu update --manifest example/tatu.toml   # brew upgrade per
+                                                          # policy + plugin
+                                                          # updates
 ```
 
 CI (`.github/workflows/ci.yml`) runs on every PR and push to main: one
@@ -71,9 +74,9 @@ src/
   coverage.rs   the checked-in surface catalog (docs/surfaces.md, embedded):
                 covered = a convergent step targets the path; drives
                 doctor --coverage and tests/coverage.rs
-  main.rs       clap CLI: plan / diff / apply / doctor (with --coverage,
-                the catalog audit) / init (init has --all, --force, --dump
-                for golden snapshots)
+  main.rs       clap CLI: plan / diff / apply / update / doctor (with
+                --coverage, --secrets, the catalog audit) / init (init has
+                --all, --force, --dump for golden snapshots)
 ```
 
 Data flow: `Manifest::load_layers` (base + overlays) → `plan::resolve` → for
