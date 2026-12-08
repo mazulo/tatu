@@ -21,7 +21,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Everything findable on this machine that tatu can express as steps.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize)]
 pub struct Inventory {
     pub taps: Vec<String>,
     /// Formulae installed on request (`brew leaves -r`) — the curated set.
@@ -48,6 +48,18 @@ pub struct Inventory {
     /// subtree of ~/.claude/settings.json (None when absent/empty).
     pub cursor_hooks_json: Option<Value>,
     pub claude_settings_hooks: Option<Value>,
+    /// Custom agents (source of truth: ~/.claude/agents; the cursor copy
+    /// is a sync-script mirror, never modeled directly).
+    pub claude_agents: Vec<(String, PathBuf)>,
+    /// Instruction files imported by CLAUDE.md (hard dependency of it).
+    pub claude_instructions: Vec<(String, PathBuf)>,
+    pub claude_md: bool,
+    /// launchd agents: (label, plist path) in ~/Library/LaunchAgents.
+    pub launchd_agents: Vec<(String, PathBuf)>,
+    /// Non-comment crontab lines (the watchdog/automation family).
+    pub crontab: Vec<String>,
+    /// Entries the collectors skip (path, reason) — reported, never silent.
+    pub skipped: Vec<(String, String)>,
 }
 #[derive(Debug, Default)]
 pub struct Selection {
@@ -67,22 +79,33 @@ pub struct Selection {
     pub claude_hook_scripts: Vec<(String, PathBuf)>,
     pub cursor_hooks_json: bool,
     pub claude_settings_hooks: bool,
+    pub claude_agents: Vec<(String, PathBuf)>,
+    pub claude_instructions: Vec<(String, PathBuf)>,
+    pub claude_md: bool,
+    pub launchd_agents: Vec<(String, PathBuf)>,
+    pub crontab_entries: Vec<String>,
+    /// Present when ~/.cursor/scripts/sync-claude-assets.py exists — the
+    /// mirror generator for cursor agents.
+    pub sync_script: Option<PathBuf>,
 }
 
 pub fn collect() -> Result<Inventory> {
-    let taps: Vec<String> = exec::run("brew", &["tap"], Duration::from_secs(60))?
+    let home = std::env::var("HOME").map(PathBuf::from).unwrap_or_default();
+    let mut inv = collect_from(&home)?;
+
+    inv.taps = exec::run("brew", &["tap"], Duration::from_secs(60))?
         .stdout
         .lines()
         .map(|l| l.trim().to_string())
         .filter(|l| !l.is_empty())
         .collect();
-    let formulae: Vec<String> = exec::run("brew", &["leaves", "-r"], Duration::from_secs(60))?
+    inv.formulae = exec::run("brew", &["leaves", "-r"], Duration::from_secs(60))?
         .stdout
         .lines()
         .map(|l| l.trim().to_string())
         .filter(|l| !l.is_empty())
         .collect();
-    let casks: Vec<String> = exec::run("brew", &["list", "--cask", "-1"], Duration::from_secs(60))?
+    inv.casks = exec::run("brew", &["list", "--cask", "-1"], Duration::from_secs(60))?
         .stdout
         .lines()
         .map(|l| l.trim().to_string())
@@ -119,46 +142,86 @@ pub fn collect() -> Result<Inventory> {
             }
         }
     }
+    inv.marketplaces = marketplaces;
+    inv.plugins = plugins;
 
-    let claude_mcp = server_names(&expand_home("~/.claude.json"));
-    let cursor_mcp = server_names(&expand_home("~/.cursor/mcp.json"));
+    // User crontab (the watchdog/automation family).
+    if let Ok(out) = exec::run("crontab", &["-l"], Duration::from_secs(15))
+        && out.success()
+    {
+        inv.crontab = out
+            .stdout
+            .lines()
+            .map(|l| l.trim())
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(|l| l.to_string())
+            .collect();
+    }
 
-    let cursor_rules = md_files(&expand_home("~/.cursor/rules"));
-    let cursor_commands = md_files(&expand_home("~/.cursor/commands"));
-    let claude_commands = md_files(&expand_home("~/.claude/commands"));
-    let cursor_skills = skill_dirs(&expand_home("~/.cursor/skills"));
-    let claude_skills = skill_dirs(&expand_home("~/.claude/skills"));
+    Ok(inv)
+}
 
-    let cursor_hook_scripts = script_files(&expand_home("~/.cursor/hooks"));
-    let claude_hook_scripts = script_files(&expand_home("~/.claude/hooks"));
-    let cursor_hooks_json = read_json(&expand_home("~/.cursor/hooks.json"))
-        .ok()
-        .flatten()
-        .filter(|v| !v.is_null());
-    let claude_settings_hooks = read_json(&ClaudePaths::from_env().settings)
-        .ok()
-        .flatten()
-        .and_then(|s| s.get("hooks").cloned())
-        .filter(|h| !h.is_null());
+/// Filesystem-only inventory from a home directory — every config surface
+/// that is a file/dir. `collect` adds the shell-state parts (brew, plugin
+/// registries, crontab) on top. Being home-parameterized is what makes the
+/// coverage test possible: a fixture home exercises every surface without
+/// env mutation or external binaries.
+pub fn collect_from(home: &Path) -> Result<Inventory> {
+    let mut inv = Inventory {
+        claude_mcp: server_names(&home.join(".claude.json")),
+        cursor_mcp: server_names(&home.join(".cursor/mcp.json")),
+        cursor_rules: md_files(&home.join(".cursor/rules")),
+        cursor_commands: md_files(&home.join(".cursor/commands")),
+        claude_commands: md_files(&home.join(".claude/commands")),
+        cursor_skills: skill_dirs(&home.join(".cursor/skills")),
+        claude_skills: skill_dirs(&home.join(".claude/skills")),
+        cursor_hook_scripts: script_files(&home.join(".cursor/hooks")),
+        claude_hook_scripts: script_files(&home.join(".claude/hooks")),
+        cursor_hooks_json: read_json(&home.join(".cursor/hooks.json"))
+            .ok()
+            .flatten()
+            .filter(|v| !v.is_null()),
+        claude_settings_hooks: read_json(&home.join(".claude/settings.json"))
+            .ok()
+            .flatten()
+            .and_then(|s| s.get("hooks").cloned())
+            .filter(|h| !h.is_null()),
+        claude_agents: md_files(&home.join(".claude/agents")),
+        claude_instructions: md_files(&home.join(".claude/instructions")),
+        claude_md: home.join(".claude/CLAUDE.md").is_file(),
+        launchd_agents: plist_files(&home.join("Library/LaunchAgents")),
+        ..Inventory::default()
+    };
 
-    Ok(Inventory {
-        taps,
-        formulae,
-        casks,
-        marketplaces,
-        plugins,
-        claude_mcp,
-        cursor_mcp,
-        cursor_rules,
-        cursor_commands,
-        claude_commands,
-        cursor_skills,
-        claude_skills,
-        cursor_hook_scripts,
-        claude_hook_scripts,
-        cursor_hooks_json,
-        claude_settings_hooks,
-    })
+    // Skipped entries are reported, never silent (adversarial-review rule).
+    let mut skipped: Vec<(String, String)> = Vec::new();
+    for (dir, what) in [
+        (".cursor/rules", "rule"),
+        (".cursor/commands", "command"),
+        (".claude/commands", "command"),
+        (".claude/agents", "agent"),
+        (".claude/instructions", "instruction"),
+        (".cursor/hooks", "hook script"),
+        (".claude/hooks", "hook script"),
+    ] {
+        for name in symlink_names(&home.join(dir)) {
+            skipped.push((
+                format!("{dir}/{name}"),
+                format!("symlinked {what} (plugin-owned)"),
+            ));
+        }
+    }
+    for host_dir in [".cursor/skills", ".claude/skills"] {
+        for name in symlink_skill_dirs(&home.join(host_dir)) {
+            skipped.push((
+                format!("{host_dir}/{name}"),
+                "symlinked skill (sync or plugin)".to_string(),
+            ));
+        }
+    }
+    inv.skipped = skipped;
+
+    Ok(inv)
 }
 
 /// `.mdc`/`.md` files in a config directory, real files only (no symlinks).
@@ -200,6 +263,61 @@ fn script_files(dir: &Path) -> Vec<(String, PathBuf)> {
     out
 }
 
+/// launchd agent plists: (label, path) — the label is the filename stem,
+/// which launchd requires to match the plist's Label key.
+fn plist_files(dir: &Path) -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            if p.extension().and_then(|e| e.to_str()) == Some("plist") {
+                let label = p.file_stem().map(|s| s.to_string_lossy().into_owned());
+                if let Some(label) = label {
+                    out.push((label, p));
+                }
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Symlinked top-level entries in a config directory — skipped by the
+/// real-file collectors, reported so the user knows they exist.
+fn symlink_names(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let is_symlink = std::fs::symlink_metadata(&p)
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(false);
+            if is_symlink {
+                out.push(entry.file_name().to_string_lossy().into_owned());
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Symlinked skill dirs (skill_dirs excludes them; this reports them).
+fn symlink_skill_dirs(dir: &Path) -> Vec<String> {
+    let mut out = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let is_symlink = std::fs::symlink_metadata(&p)
+                .map(|m| m.file_type().is_symlink())
+                .unwrap_or(false);
+            if is_symlink {
+                out.push(entry.file_name().to_string_lossy().into_owned());
+            }
+        }
+    }
+    out.sort();
+    out
+}
 /// Personal skill directories: real dirs (not symlinks) with a SKILL.md at
 /// the top. Plugin-synced roots (claude-user, claude-synced, ...) are
 /// symlinked by the sync script and fall out via the symlink check.
@@ -267,16 +385,20 @@ fn pick(prompt: &str, items: &[String], defaults: &[bool]) -> Result<Vec<usize>>
     Ok(sel.into_iter().map(|o| o.index).collect())
 }
 
-pub fn run_init(manifest: &Path, force: bool, all: bool) -> Result<()> {
-    if manifest.exists() && !force {
+pub fn run_init(manifest: &Path, force: bool, all: bool, dump: bool) -> Result<()> {
+    if manifest.exists() && !force && !dump {
         bail!(
             "{} already exists; pass --force to overwrite it",
             manifest.display()
         );
     }
     let inv = collect()?;
+    if dump {
+        println!("{}", serde_json::to_string_pretty(&inv)?);
+        return Ok(());
+    }
     println!(
-        "inventory: {} taps, {} formulae, {} casks, {} marketplaces, {} plugins, {} claude mcp servers, {} cursor mcp servers, {} cursor rules, {} cursor commands, {} claude commands, {} cursor skills, {} claude skills, {} cursor hook scripts, {} claude hook scripts, cursor hooks.json: {}, claude settings hooks: {}",
+        "inventory: {} taps, {} formulae, {} casks, {} marketplaces, {} plugins, {} claude mcp servers, {} cursor mcp servers, {} cursor rules, {} cursor commands, {} claude commands, {} cursor skills, {} claude skills, {} cursor hook scripts, {} claude hook scripts, cursor hooks.json: {}, claude settings hooks: {}, {} claude agents, {} instructions, CLAUDE.md: {}, {} launchd agents, {} crontab entries, {} skipped entries",
         inv.taps.len(),
         inv.formulae.len(),
         inv.casks.len(),
@@ -300,8 +422,20 @@ pub fn run_init(manifest: &Path, force: bool, all: bool) -> Result<()> {
             "yes"
         } else {
             "no"
-        }
+        },
+        inv.claude_agents.len(),
+        inv.claude_instructions.len(),
+        if inv.claude_md { "yes" } else { "no" },
+        inv.launchd_agents.len(),
+        inv.crontab.len(),
+        inv.skipped.len()
     );
+    for (path, reason) in inv.skipped.iter().take(8) {
+        println!("  skipped: {path} ({reason})");
+    }
+    if inv.skipped.len() > 8 {
+        println!("  ... and {} more skipped entries", inv.skipped.len() - 8);
+    }
 
     let sel = if all {
         Selection {
@@ -321,6 +455,12 @@ pub fn run_init(manifest: &Path, force: bool, all: bool) -> Result<()> {
             claude_hook_scripts: inv.claude_hook_scripts.clone(),
             cursor_hooks_json: inv.cursor_hooks_json.is_some(),
             claude_settings_hooks: inv.claude_settings_hooks.is_some(),
+            claude_agents: inv.claude_agents.clone(),
+            claude_instructions: inv.claude_instructions.clone(),
+            claude_md: inv.claude_md,
+            launchd_agents: inv.launchd_agents.clone(),
+            crontab_entries: inv.crontab.clone(),
+            sync_script: None,
         }
     } else if !std::io::stdin().is_terminal() {
         bail!("no terminal for the picker; run from an interactive shell or pass --all")
@@ -455,6 +595,43 @@ pub fn run_init(manifest: &Path, force: bool, all: bool) -> Result<()> {
         } else {
             false
         };
+        let claude_agents = pick_paths(
+            &inv.claude_agents,
+            &pick(
+                "claude agents (~/.claude/agents — source of truth; cursor copy is synced)",
+                &name_labels(&inv.claude_agents),
+                &vec![true; inv.claude_agents.len()],
+            )?,
+        );
+        let claude_instructions = pick_paths(
+            &inv.claude_instructions,
+            &pick(
+                "claude instructions (~/.claude/instructions — imported by CLAUDE.md)",
+                &name_labels(&inv.claude_instructions),
+                &vec![true; inv.claude_instructions.len()],
+            )?,
+        );
+        let claude_md = if inv.claude_md {
+            !pick("include ~/.claude/CLAUDE.md", &["yes".to_string()], &[true])?.is_empty()
+        } else {
+            false
+        };
+        let launchd_agents = pick_paths(
+            &inv.launchd_agents,
+            &pick(
+                "launchd agents (~/Library/LaunchAgents)",
+                &name_labels(&inv.launchd_agents),
+                &vec![true; inv.launchd_agents.len()],
+            )?,
+        );
+        let crontab_entries = pick_strings(
+            &inv.crontab,
+            &pick(
+                "crontab entries (managed inside a marked tatu block)",
+                &inv.crontab,
+                &vec![true; inv.crontab.len()],
+            )?,
+        );
         Selection {
             taps,
             formulae,
@@ -472,8 +649,26 @@ pub fn run_init(manifest: &Path, force: bool, all: bool) -> Result<()> {
             claude_hook_scripts,
             cursor_hooks_json,
             claude_settings_hooks,
+            claude_agents,
+            claude_instructions,
+            claude_md,
+            launchd_agents,
+            crontab_entries,
+            sync_script: None,
         }
     };
+
+    // The sync script (when it exists) mirrors agents into cursor.
+    let sync_script_path = expand_home("~/.cursor/scripts/sync-claude-assets.py");
+    let mut sel = sel;
+    if !sel.claude_agents.is_empty() && sync_script_path.is_file() {
+        sel.sync_script = Some(sync_script_path);
+    }
+    for e in &sel.crontab_entries {
+        if e.contains("://") && e.contains('@') {
+            println!("  ! cron entry may embed credentials in a URL: {e}");
+        }
+    }
 
     let toml_text = render(&sel);
     fsutil::atomic_write(manifest, toml_text.as_bytes())?;
@@ -574,6 +769,42 @@ fn copy_config_sources(files_dir: &Path, s: &Selection) -> Result<()> {
             &serde_json::to_vec_pretty(&subtree)?,
         )?;
     }
+    for (dir_name, entries) in [
+        ("claude-agents", &s.claude_agents),
+        ("claude-instructions", &s.claude_instructions),
+    ] {
+        let dir = files_dir.join(dir_name);
+        for (name, src) in entries {
+            std::fs::create_dir_all(&dir)?;
+            std::fs::copy(src, dir.join(name))
+                .with_context(|| format!("copy {} failed", src.display()))?;
+        }
+    }
+    if s.claude_md {
+        let dir = files_dir.join("claude");
+        std::fs::create_dir_all(&dir)?;
+        std::fs::copy(expand_home("~/.claude/CLAUDE.md"), dir.join("CLAUDE.md"))?;
+    }
+    if let Some(sync) = &s.sync_script {
+        let dir = files_dir.join("cursor-scripts");
+        std::fs::create_dir_all(&dir)?;
+        std::fs::copy(sync, dir.join("sync-claude-assets.py"))
+            .with_context(|| format!("copy {} failed", sync.display()))?;
+    }
+    if !s.launchd_agents.is_empty() {
+        let dir = files_dir.join("launchd");
+        std::fs::create_dir_all(&dir)?;
+        let user = std::env::var("USER").unwrap_or_default();
+        for (label, src) in &s.launchd_agents {
+            let text = std::fs::read_to_string(src)
+                .with_context(|| format!("read {} failed", src.display()))?;
+            let templated = text.replace(&format!("/Users/{user}"), "$HOME");
+            if templated != text {
+                println!("  ! launchd {label}: /Users/{user} templated to $HOME");
+            }
+            fsutil::atomic_write(&dir.join(format!("{label}.plist")), templated.as_bytes())?;
+        }
+    }
     Ok(())
 }
 
@@ -587,6 +818,9 @@ fn pick_triples(all: &[(String, String, bool)], chosen: &[usize]) -> Vec<(String
     chosen.iter().map(|&i| all[i].clone()).collect()
 }
 fn pick_paths(all: &[(String, PathBuf)], chosen: &[usize]) -> Vec<(String, PathBuf)> {
+    chosen.iter().map(|&i| all[i].clone()).collect()
+}
+fn pick_strings(all: &[String], chosen: &[usize]) -> Vec<String> {
     chosen.iter().map(|&i| all[i].clone()).collect()
 }
 fn name_labels(v: &[(String, PathBuf)]) -> Vec<String> {
@@ -835,6 +1069,96 @@ pub fn render(s: &Selection) -> String {
                 "[[step]]\nid = \"hooks-claude-settings\"\ngroup = \"hooks\"\nprovider = \"json_merge\"\ntarget = \"~/.claude/settings.json\"\nsource = \"files/claude-settings-hooks.json\"\n\n",
             );
         }
+    }
+
+    if !s.claude_agents.is_empty() || !s.claude_instructions.is_empty() || s.claude_md {
+        out.push_str(
+            "# --- agents and instructions (single source; sync mirrors to cursor) ---\n\n",
+        );
+        let mut instruction_ids: Vec<String> = Vec::new();
+        for (name, _) in &s.claude_instructions {
+            let id = unique(format!("instruction-{}", slug(name)), &mut seen);
+            instruction_ids.push(id.clone());
+            out.push_str(&format!(
+                "[[step]]\nid = {}\ngroup = \"agents\"\nprovider = \"file\"\nsource = {}\ntarget = {}\nmode = \"whole\"\nforce = true\n\n",
+                toml_str(&id),
+                toml_str(&format!("files/claude-instructions/{name}")),
+                toml_str(&format!("~/.claude/instructions/{name}"))
+            ));
+        }
+        let mut agent_ids: Vec<String> = Vec::new();
+        for (name, _) in &s.claude_agents {
+            let id = unique(format!("agent-{}", slug(name)), &mut seen);
+            agent_ids.push(id.clone());
+            out.push_str(&format!(
+                "[[step]]\nid = {}\ngroup = \"agents\"\nprovider = \"file\"\nsource = {}\ntarget = {}\nmode = \"whole\"\nforce = true\n\n",
+                toml_str(&id),
+                toml_str(&format!("files/claude-agents/{name}")),
+                toml_str(&format!("~/.claude/agents/{name}"))
+            ));
+        }
+        if s.claude_md {
+            let id = "claude-md".to_string();
+            seen.insert(id.clone());
+            let after = if instruction_ids.is_empty() {
+                String::new()
+            } else {
+                format!(
+                    "after = [{}]\n",
+                    instruction_ids
+                        .iter()
+                        .map(|i| toml_str(i))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                )
+            };
+            out.push_str(&format!(
+                "[[step]]\nid = {}\ngroup = \"agents\"\nprovider = \"file\"\nsource = \"files/claude/CLAUDE.md\"\ntarget = \"~/.claude/CLAUDE.md\"\nmode = \"whole\"\nforce = true\n{after}\n",
+                toml_str(&id)
+            ));
+        }
+        if let Some(sync) = &s.sync_script {
+            let _ = sync;
+            let after_all: Vec<String> = agent_ids
+                .iter()
+                .cloned()
+                .chain(std::iter::once("script-claude-assets-sync".to_string()))
+                .collect();
+            out.push_str(&format!(
+                "[[step]]\nid = \"script-claude-assets-sync\"\ngroup = \"agents\"\nprovider = \"file\"\nsource = \"files/cursor-scripts/sync-claude-assets.py\"\ntarget = \"~/.cursor/scripts/sync-claude-assets.py\"\nmode = \"whole\"\nforce = true\n\n[[step]]\nid = \"claude-assets-sync\"\ngroup = \"agents\"\nprovider = \"cmd\"\nrun = \"python3 ~/.cursor/scripts/sync-claude-assets.py\"\ncheck = \"python3 ~/.cursor/scripts/sync-claude-assets.py --dry-run 2>&1 | grep -q 'created=0 updated=0'\"\nfiles = [\"~/.cursor/scripts/sync-claude-assets.py\"]\nafter = [{}]\n\n",
+                after_all
+                    .iter()
+                    .map(|i| toml_str(i))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ));
+        }
+    }
+
+    if !s.launchd_agents.is_empty() {
+        out.push_str("# --- launchd agents ---\n\n");
+        for (label, _) in &s.launchd_agents {
+            let id = unique(format!("launchd-{}", slug(label)), &mut seen);
+            out.push_str(&format!(
+                "[[step]]\nid = {}\ngroup = \"launchd\"\nprovider = \"launchd\"\nlabel = {}\nsource = {}\n\n",
+                toml_str(&id),
+                toml_str(label),
+                toml_str(&format!("files/launchd/{label}.plist"))
+            ));
+        }
+    }
+
+    if !s.crontab_entries.is_empty() {
+        out.push_str("# --- crontab (managed inside a marked tatu block) ---\n\n");
+        let entries: Vec<String> = s
+            .crontab_entries
+            .iter()
+            .map(|e| toml_str(e))
+            .collect::<Vec<_>>();
+        let entries = entries.join(", ");
+        out.push_str(&format!(
+            "[[step]]\nid = \"cron-entries\"\ngroup = \"cron\"\nprovider = \"cron\"\nentries = [{entries}]\n\n"
+        ));
     }
 
     out

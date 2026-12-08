@@ -31,6 +31,15 @@ fn sel() -> Selection {
         claude_hook_scripts: vec![],
         cursor_hooks_json: true,
         claude_settings_hooks: false,
+        claude_agents: vec![("deep-planner.md".into(), "/x/agents/deep-planner.md".into())],
+        claude_instructions: vec![("sql-usage.md".into(), "/x/instructions/sql-usage.md".into())],
+        claude_md: true,
+        launchd_agents: vec![(
+            "com.example.watcher".into(),
+            "/x/Library/LaunchAgents/com.example.watcher.plist".into(),
+        )],
+        crontab_entries: vec!["*/5 * * * * /bin/bash $HOME/.claude/hooks/watchdog.sh".into()],
+        sync_script: Some("/x/scripts/sync-claude-assets.py".into()),
     }
 }
 
@@ -42,7 +51,9 @@ fn rendered_manifest_parses_and_models_the_selection() {
     assert_eq!(m.schema_version, 1);
     // 2 taps + 3 formulae + 1 cask + 1 marketplace + 2 plugins + 1 mcp
     // + 1 rule + 1 command + 2 skills + 1 hook script + 1 hooks registry
-    assert_eq!(m.steps.len(), 16);
+    // + 1 agent + 1 instruction + 1 CLAUDE.md + 1 sync script + 1 sync cmd
+    // + 1 launchd + 1 cron
+    assert_eq!(m.steps.len(), 23);
 
     // tap-qualified formula whose tap IS selected gets the after link
     let k9s = m
@@ -163,6 +174,60 @@ fn rendered_manifest_parses_and_models_the_selection() {
         other => panic!("expected JsonMerge, got {other:?}"),
     }
     assert!(m.steps.iter().all(|x| x.id != "hooks-claude-settings"));
+
+    // agents: source-of-truth file steps + CLAUDE.md after instructions
+    let agent = m
+        .steps
+        .iter()
+        .find(|x| x.id == "agent-deep-planner-md")
+        .unwrap();
+    match &agent.provider {
+        tatu::manifest::Provider::File { target, .. } => {
+            assert_eq!(target, "~/.claude/agents/deep-planner.md");
+        }
+        other => panic!("expected File, got {other:?}"),
+    }
+    let claude_md = m.steps.iter().find(|x| x.id == "claude-md").unwrap();
+    assert_eq!(claude_md.after, vec!["instruction-sql-usage-md"]);
+    // sync cmd step depends on the agents and the script
+    let sync = m
+        .steps
+        .iter()
+        .find(|x| x.id == "claude-assets-sync")
+        .unwrap();
+    assert!(sync.after.contains(&"agent-deep-planner-md".to_string()));
+    assert!(
+        sync.after
+            .contains(&"script-claude-assets-sync".to_string())
+    );
+    match &sync.provider {
+        tatu::manifest::Provider::Cmd { check, .. } => {
+            assert!(check.contains("created=0 updated=0"));
+        }
+        other => panic!("expected Cmd, got {other:?}"),
+    }
+
+    // launchd + cron
+    let launchd = m
+        .steps
+        .iter()
+        .find(|x| x.id == "launchd-com-example-watcher")
+        .unwrap();
+    match &launchd.provider {
+        tatu::manifest::Provider::Launchd { label, source } => {
+            assert_eq!(label, "com.example.watcher");
+            assert_eq!(source, "files/launchd/com.example.watcher.plist");
+        }
+        other => panic!("expected Launchd, got {other:?}"),
+    }
+    let cron = m.steps.iter().find(|x| x.id == "cron-entries").unwrap();
+    match &cron.provider {
+        tatu::manifest::Provider::Cron { entries } => {
+            assert_eq!(entries.len(), 1);
+            assert!(entries[0].contains("watchdog.sh"));
+        }
+        other => panic!("expected Cron, got {other:?}"),
+    }
 }
 
 #[test]
@@ -184,6 +249,12 @@ fn colliding_slugs_get_unique_ids() {
     s.claude_hook_scripts = vec![];
     s.cursor_hooks_json = false;
     s.claude_settings_hooks = false;
+    s.claude_agents = vec![];
+    s.claude_instructions = vec![];
+    s.claude_md = false;
+    s.launchd_agents = vec![];
+    s.crontab_entries = vec![];
+    s.sync_script = None;
     let text = render(&s);
     let m: Manifest = toml::from_str(&text).unwrap();
     assert_eq!(m.steps.len(), 2);
