@@ -24,6 +24,7 @@ cargo fmt                        # format before every commit
 cargo clippy --all-targets -- -D warnings   # CI enforces this
 cargo deny check                 # licenses + advisories (deny.toml)
 ./target/debug/tatu plan --manifest example/tatu.toml
+./target/debug/tatu plan --manifest example/tatu.toml --overlay example/overlay-demo.toml
 ./target/debug/tatu doctor       # prerequisites probe
 ./target/debug/tatu apply --manifest example/tatu.toml --only demo --yes
 ```
@@ -97,7 +98,13 @@ cmd steps. Exit code is non-zero when any step fails.
 9. **Claude plugin state is read, not trusted.** Checks read the JSON state
    files AND verify the payload directory exists on disk (registry rows can
    lie). Apply uses the CLI, never hand-writes `~/.claude/settings.json`.
-10. **No new heavyweight dependencies** without an ADR. Current posture: no
+10. **Layer semantics (base + overlays).** `--overlay FILE` (repeatable):
+    a layer's steps REPLACE accumulated steps by `id`; new ids append;
+    `remove = [...]` drops accumulated steps (unknown id = error, typos must
+    not pass silently); duplicate ids within ONE layer are an error; every
+    layer must match the base's `schema_version`. The merged manifest is
+    validated as a whole. Personal/team splits ride on this mechanism.
+11. **No new heavyweight dependencies** without an ADR. Current posture: no
    async runtime, no HTTP client, subprocess shelling only.
 
 ## Adding a provider
