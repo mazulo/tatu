@@ -115,9 +115,12 @@ canonical map of what a setup even is, and a fixture in the
 - **It respects files it shares with live apps.** `json_merge` refuses to
   run while Claude or Cursor is open (they rewrite those files on exit),
   writes atomically, and leaves a `.tatu-bak` behind.
-- **Secrets are your call, loudly.** MCP sources ship their env values when
-  you choose them; `plan` prints the exact paths that look like plaintext
-  secrets and tells you to keep the manifest repo private.
+- **Secrets are your call, loudly.** op:// (1Password) references are the
+  storage form tatu understands: json_merge never persists a resolved
+  value (a post-check rolls the write back if a reference lands resolved),
+  `doctor --secrets` validates every reference with `op read` and lists
+  plaintext values with exact paths, and failure reports are redacted
+  before they can go anywhere.
 - **CI is the showroom.** fmt + clippy `-D warnings` + nextest + cargo-deny
   + cargo-machete on every PR, green in under a minute, plus the org's Wiz
   scanners. This repo eats its own cooking.
