@@ -132,6 +132,29 @@ impl Provider for DirProvider {
         copy_tree(&self.source, &self.target)?;
         Ok(())
     }
+
+    fn remove(
+        &self,
+        opts: &crate::provider::RemoveOptions,
+    ) -> Result<crate::provider::RemoveOutcome> {
+        use crate::provider::RemoveOutcome;
+        if !self.target.exists() {
+            return Ok(RemoveOutcome::Missing("target absent".into()));
+        }
+        // ownership = the tree still matches what the manifest ships
+        if !matches!(self.check()?, CheckStatus::Ok) {
+            return Ok(RemoveOutcome::Left(format!(
+                "{} diverged from the shipped tree; kept — remove it manually if you really want it gone",
+                self.target.display()
+            )));
+        }
+        let plan = format!("delete tree {}", self.target.display());
+        if !opts.execute {
+            return Ok(RemoveOutcome::Removed(plan));
+        }
+        std::fs::remove_dir_all(&self.target)?;
+        Ok(RemoveOutcome::Removed(plan))
+    }
 }
 
 pub fn copy_tree(src: &Path, dst: &Path) -> Result<()> {

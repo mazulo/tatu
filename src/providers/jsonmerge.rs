@@ -205,4 +205,75 @@ impl Provider for JsonMerge {
         }
         Ok(())
     }
+
+    fn remove(
+        &self,
+        opts: &crate::provider::RemoveOptions,
+    ) -> Result<crate::provider::RemoveOutcome> {
+        use crate::provider::RemoveOutcome;
+        let desired = self.desired()?;
+        let Some(mut current) = self.current()? else {
+            return Ok(RemoveOutcome::Missing("target absent".into()));
+        };
+        // Remove only merged values that still match what was shipped;
+        // dev-modified values stay (the additive-only contract, mirrored).
+        let mut removed_paths = Vec::new();
+        deep_remove(&mut current, &desired, "", &mut removed_paths);
+        if removed_paths.is_empty() {
+            return Ok(RemoveOutcome::Missing(
+                "no merged values found unchanged".into(),
+            ));
+        }
+        let plan = format!(
+            "remove {} merged value(s) from {}{}",
+            removed_paths.len(),
+            self.target.display(),
+            if removed_paths.len() > 5 {
+                format!(" (+{} more)", removed_paths.len() - 5)
+            } else {
+                String::new()
+            }
+        );
+        if !opts.execute {
+            return Ok(RemoveOutcome::Removed(plan));
+        }
+        if self.target.exists() {
+            let bak = self.target.with_extension("json.tatu-bak");
+            std::fs::copy(&self.target, &bak)
+                .with_context(|| format!("backup to {} failed", bak.display()))?;
+        }
+        fsutil::atomic_write(&self.target, &serde_json::to_vec_pretty(&current)?)?;
+        Ok(RemoveOutcome::Removed(plan))
+    }
+}
+
+/// Remove from `target` every key in `desired` whose value still matches
+/// what was shipped; dev-modified values and foreign keys stay. An
+/// untouched subtree is removed whole; a modified one loses only the
+/// leaves that still match. Returns the removed dot-paths.
+fn deep_remove(target: &mut Value, desired: &Value, prefix: &str, out: &mut Vec<String>) {
+    let (Value::Object(d), Value::Object(t)) = (desired, target) else {
+        return;
+    };
+    for (k, dv) in d {
+        let p = if prefix.is_empty() {
+            k.clone()
+        } else {
+            format!("{prefix}.{k}")
+        };
+        match t.get(k) {
+            // untouched subtree: remove it whole
+            Some(av) if av == dv => {
+                t.remove(k);
+                out.push(p);
+            }
+            // diverged subtree: strip only the leaves that still match
+            Some(Value::Object(_)) if matches!(dv, Value::Object(_)) => {
+                if let Some(tv @ Value::Object(_)) = t.get_mut(k) {
+                    deep_remove(tv, dv, &p, out);
+                }
+            }
+            _ => {}
+        }
+    }
 }

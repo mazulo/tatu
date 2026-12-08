@@ -126,4 +126,28 @@ impl Provider for LaunchdProvider {
         }
         Ok(())
     }
+
+    fn remove(
+        &self,
+        opts: &crate::provider::RemoveOptions,
+    ) -> Result<crate::provider::RemoveOutcome> {
+        use crate::provider::RemoveOutcome;
+        let target = self.target();
+        if !target.exists() {
+            return Ok(RemoveOutcome::Missing("plist absent".into()));
+        }
+        let plan = format!("bootout {} and delete {}", self.label, target.display());
+        if !opts.execute {
+            return Ok(RemoveOutcome::Removed(plan));
+        }
+        let uid = Self::uid()?;
+        // bootout ignores "not currently loaded"
+        let _ = exec::run_bin(
+            &self.launchctl_bin,
+            &["bootout", &format!("gui/{uid}/{}", self.label)],
+            Duration::from_secs(15),
+        );
+        std::fs::remove_file(&target)?;
+        Ok(RemoveOutcome::Removed(plan))
+    }
 }
