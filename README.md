@@ -64,8 +64,8 @@ what you don't mark doesn't exist.
 
 | Command | What it does |
 |---|---|
-| `tatu init` | Scans a real machine and builds the manifest. One checkbox list per category (rules, commands, skills, hooks, agents, launchd, crontab), searchable. Only what you mark becomes a step. `--all` skips prompts, `--force` overwrites, `--dump` prints the inventory as JSON. |
-| `tatu doctor` | Checks prerequisites and environment health before you invest time in a run. `--coverage` audits the manifest against the catalog in docs/surfaces.md: every covered surface must have a convergent step targeting it (`[coverage] waive` marks deliberate gaps). `--drift` adds machine items no step targets. |
+| `tatu init` | Scans a real machine and builds the manifest. One checkbox list per category (rules, commands, skills, hooks, agents, launchd, crontab, scripts, agent skills, config dirs, git and shell files), searchable. Only what you mark becomes a step. `--all` skips prompts, `--force` overwrites, `--dump` prints the inventory as JSON. |
+| `tatu doctor` | Checks prerequisites and environment health before you invest time in a run. `--coverage` audits the manifest against the catalog in docs/surfaces.md: every covered surface must have a convergent step targeting it (`[coverage] waive` marks deliberate gaps). `--drift` adds machine items no step targets. `--secrets` validates op:// references and lists plaintext tokens. `--access` validates identity and logins for real (gh, op, git, ssh) and prints the manual checklist no CLI can check. |
 | `tatu plan` | Reviews drift without touching anything. Shows ok / missing / drift with the exact JSON paths that differ. |
 | `tatu apply` | Converges the machine. Checks run before every step, and cmd steps ask for confirmation before running. `--only brew,claude` / `--skip mcp` pick groups; `--dry-run` shows what would run; `--force` skips the running-app guard. |
 | `tatu update` | Pulls the latest upstream versions: `brew upgrade` for formulae with `upgrade = true` (pinned steps stay pinned), `claude plugin update` for healthy installs. Installs nothing, runs no cmd steps. |
