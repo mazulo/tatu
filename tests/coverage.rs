@@ -602,6 +602,13 @@ group = "skills"
 provider = "dir"
 source = "files/owned"
 target = "~/.cursor/skills/owned"
+
+[[step]]
+id = "watcher"
+group = "launchd"
+provider = "launchd"
+label = "com.example.watcher"
+source = "files/watcher.plist"
 "#,
     )
     .unwrap();
@@ -614,4 +621,50 @@ target = "~/.cursor/skills/owned"
     assert_eq!(skills.1, vec!["~/.claude/skills/personal"]);
     // the shipped rule and the dir-covered skill do not appear
     assert!(row("cursor.skills").is_none());
+}
+
+#[test]
+fn drift_counts_launchd_managed_plists_as_covered() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    // one plist managed by a launchd step, one orphan
+    std::fs::create_dir_all(h.join("Library/LaunchAgents")).unwrap();
+    std::fs::write(
+        h.join("Library/LaunchAgents/com.example.watcher.plist"),
+        "<plist/>",
+    )
+    .unwrap();
+    std::fs::write(
+        h.join("Library/LaunchAgents/com.example.orphan.plist"),
+        "<plist/>",
+    )
+    .unwrap();
+    let path = dir.path().join("tatu.toml");
+    std::fs::write(
+        &path,
+        r#"
+schema_version = 1
+
+[[step]]
+id = "watcher"
+group = "launchd"
+provider = "launchd"
+label = "com.example.watcher"
+source = "files/watcher.plist"
+"#,
+    )
+    .unwrap();
+    let m = Manifest::load(&path).unwrap();
+    let rows = tatu::coverage::drift(&m, h).unwrap();
+    let launchd = rows
+        .iter()
+        .find(|(k, _)| k == "claude.launchd")
+        .expect("claude.launchd drift row");
+    // the managed plist is covered via the label-derived path; only the
+    // orphan shows up
+    assert_eq!(
+        launchd.1,
+        vec!["~/Library/LaunchAgents/com.example.orphan.plist".to_string()]
+    );
 }
