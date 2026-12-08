@@ -65,7 +65,7 @@ skipping silently; single-source rule for mirrored content.
 | `cross.shell-files` | `~/.zshrc`, `~/.zshenv` etc. | 🔜 P2 | file block steps (PATH etc.) — never whole |
 | `cross.other-agents` | Other agent CLIs (`~/.codex`, `~/.gemini`, `~/.copilot`) | 🔜 P3 — scope decision | dir steps |
 | `cross.brew` | Brew (taps, leaves -r, casks) | ✅ | brew steps |
-| `cross.credentials` | 1Password, SSH keys, `~/.gnupg` | 🚫 | credentials — manual checklist (doctor) |
+| `cross.credentials` | 1Password, SSH keys, `~/.gnupg` | 🚫 | credentials — `doctor --access` validates sessions and prints the manual checklist |
 
 ## How coverage is guaranteed
 

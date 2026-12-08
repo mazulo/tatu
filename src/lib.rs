@@ -3,6 +3,7 @@
 //! A Rust CLI that makes every new machine home: idempotent, declarative
 //! setup replication for Claude Code / Cursor.
 
+pub mod access;
 pub mod coverage;
 pub mod exec;
 pub mod flags;
