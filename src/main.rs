@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 use tatu::report::{Row, StepFailure, print_failures, print_rows};
-use tatu::{exec, journal, manifest::Manifest, plan};
+use tatu::{exec, init, journal, manifest::Manifest, plan};
 
 /// Tatu — the animal that carries its house on its back.
 ///
@@ -68,6 +68,16 @@ enum Command {
     },
     /// Check prerequisites and environment health
     Doctor,
+    /// Scan this machine and interactively compose a manifest
+    /// (checkbox per category; --all skips prompts)
+    Init {
+        /// Overwrite the manifest file if it already exists
+        #[arg(long)]
+        force: bool,
+        /// Non-interactive: take everything found on this machine
+        #[arg(long)]
+        all: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -84,6 +94,10 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
         Command::Doctor => doctor(&cli.manifest),
+        Command::Init { force, all } => {
+            init::run_init(&cli.manifest, force, all)?;
+            Ok(ExitCode::SUCCESS)
+        }
         Command::Plan { only, skip } => show(
             &cli.manifest,
             &cli.overlays,
