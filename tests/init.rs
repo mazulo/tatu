@@ -24,6 +24,13 @@ fn sel() -> Selection {
         claude_commands: vec![],
         cursor_skills: vec![("draft".into(), "/x/skills/draft".into())],
         claude_skills: vec![("draft".into(), "/y/skills/draft".into())],
+        cursor_hook_scripts: vec![(
+            "route-task-model.py".into(),
+            "/x/hooks/route-task-model.py".into(),
+        )],
+        claude_hook_scripts: vec![],
+        cursor_hooks_json: true,
+        claude_settings_hooks: false,
     }
 }
 
@@ -34,8 +41,8 @@ fn rendered_manifest_parses_and_models_the_selection() {
     let m: Manifest = toml::from_str(&text).unwrap();
     assert_eq!(m.schema_version, 1);
     // 2 taps + 3 formulae + 1 cask + 1 marketplace + 2 plugins + 1 mcp
-    // + 1 rule + 1 command + 2 skills
-    assert_eq!(m.steps.len(), 14);
+    // + 1 rule + 1 command + 2 skills + 1 hook script + 1 hooks registry
+    assert_eq!(m.steps.len(), 16);
 
     // tap-qualified formula whose tap IS selected gets the after link
     let k9s = m
@@ -129,6 +136,33 @@ fn rendered_manifest_parses_and_models_the_selection() {
         }
         other => panic!("expected Dir, got {other:?}"),
     }
+
+    // hook scripts become file steps; the hooks registry becomes json_merge
+    let hook = m
+        .steps
+        .iter()
+        .find(|x| x.id == "hook-cursor-route-task-model-py")
+        .unwrap();
+    match &hook.provider {
+        tatu::manifest::Provider::File { source, target, .. } => {
+            assert_eq!(source, "files/cursor-hooks/route-task-model.py");
+            assert_eq!(target, "~/.cursor/hooks/route-task-model.py");
+        }
+        other => panic!("expected File, got {other:?}"),
+    }
+    let registry = m
+        .steps
+        .iter()
+        .find(|x| x.id == "hooks-cursor-json")
+        .unwrap();
+    match &registry.provider {
+        tatu::manifest::Provider::JsonMerge { target, source } => {
+            assert_eq!(target, "~/.cursor/hooks.json");
+            assert_eq!(source, "files/cursor-hooks.json");
+        }
+        other => panic!("expected JsonMerge, got {other:?}"),
+    }
+    assert!(m.steps.iter().all(|x| x.id != "hooks-claude-settings"));
 }
 
 #[test]
@@ -146,6 +180,10 @@ fn colliding_slugs_get_unique_ids() {
     s.claude_commands = vec![];
     s.cursor_skills = vec![];
     s.claude_skills = vec![];
+    s.cursor_hook_scripts = vec![];
+    s.claude_hook_scripts = vec![];
+    s.cursor_hooks_json = false;
+    s.claude_settings_hooks = false;
     let text = render(&s);
     let m: Manifest = toml::from_str(&text).unwrap();
     assert_eq!(m.steps.len(), 2);
