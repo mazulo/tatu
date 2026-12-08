@@ -161,8 +161,8 @@ fn input_hash_changes_with_referenced_file_content() {
     std::fs::write(&f, "v1").unwrap();
     let p_str = f.to_str().unwrap().to_string();
 
-    let h1 = input_hash("run", "check", &[p_str.clone()]);
-    assert_eq!(h1, input_hash("run", "check", &[p_str.clone()]));
+    let h1 = input_hash("run", "check", std::slice::from_ref(&p_str));
+    assert_eq!(h1, input_hash("run", "check", std::slice::from_ref(&p_str)));
 
     std::fs::write(&f, "v2").unwrap();
     let h2 = input_hash("run", "check", &[p_str]);

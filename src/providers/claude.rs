@@ -96,18 +96,18 @@ impl Provider for ClaudeMarketplace {
         else {
             return Ok(CheckStatus::Missing);
         };
-        if let Some(want) = &self.name {
-            if let Some(entry) = ekm.get(want) {
-                let repo = json_str_at(entry, "/source/repo");
-                return Ok(if repo == Some(self.repo.as_str()) {
-                    CheckStatus::Ok
-                } else {
-                    CheckStatus::Drift(vec![format!(
-                        "marketplace {want:?} is registered from {repo:?}, wanted {:?}",
-                        self.repo
-                    )])
-                });
-            }
+        if let Some(want) = &self.name
+            && let Some(entry) = ekm.get(want)
+        {
+            let repo = json_str_at(entry, "/source/repo");
+            return Ok(if repo == Some(self.repo.as_str()) {
+                CheckStatus::Ok
+            } else {
+                CheckStatus::Drift(vec![format!(
+                    "marketplace {want:?} is registered from {repo:?}, wanted {:?}",
+                    self.repo
+                )])
+            });
         }
         let by_repo = ekm
             .values()

@@ -26,3 +26,9 @@ drafts/
 # --- tatu local state ---
 state.json
 *.json.tmp
+
+# The global ~/.gitignore excludes .config/ — but nextest's CI profile must
+# be tracked. Re-include the directory, ignore its contents, keep the file.
+!/.config/
+/.config/*
+!/.config/nextest.toml
