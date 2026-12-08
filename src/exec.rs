@@ -27,6 +27,10 @@ impl RunOutput {
 pub fn resolve(name: &str) -> String {
     match name {
         "brew" => std::env::var("TATU_BREW_BIN").unwrap_or_else(|_| "brew".to_string()),
+        "crontab" => std::env::var("TATU_CRONTOB_BIN").unwrap_or_else(|_| "crontab".to_string()),
+        "launchctl" => {
+            std::env::var("TATU_LAUNCHCTL_BIN").unwrap_or_else(|_| "launchctl".to_string())
+        }
         n => n.to_string(),
     }
 }
@@ -38,12 +42,33 @@ pub fn run(name: &str, args: &[&str], timeout: Duration) -> Result<RunOutput> {
 /// Run a specific binary path (already resolved). Providers that need an
 /// injectable binary for tests hold the path themselves and call this.
 pub fn run_bin(bin: &str, args: &[&str], timeout: Duration) -> Result<RunOutput> {
+    run_bin_input(bin, args, None, timeout)
+}
+
+/// Run with optional stdin (e.g. `crontab -` takes the new crontab on stdin).
+pub fn run_bin_input(
+    bin: &str,
+    args: &[&str],
+    input: Option<&str>,
+    timeout: Duration,
+) -> Result<RunOutput> {
     let mut child = Command::new(bin)
         .args(args)
+        .stdin(if input.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .with_context(|| format!("failed to spawn {bin} (is it installed and on PATH?)"))?;
+    if let Some(text) = input
+        && let Some(mut stdin) = child.stdin.take()
+    {
+        use std::io::Write;
+        stdin.write_all(text.as_bytes())?;
+    }
     match child
         .wait_timeout(timeout)
         .with_context(|| format!("wait failed for {bin}"))?

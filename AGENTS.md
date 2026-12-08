@@ -53,18 +53,26 @@ src/
                 atomic write + .tatu-bak backup, guarded while apps run
     file.rs     file — managed-block insert (default) or whole-file with force
     gitrepo.rs  git_repo — clone missing checkouts; never re-points remotes
+    cron.rs     cron — marked block inside the user's crontab, multiset
+                compare, apply rewrites only the block (crontab -)
+    launchd.rs  launchd — one plist+label per step, bootout+bootstrap,
+                $HOME templating, atomic write
     cmd.rs      arbitrary shell — deliberately second-class
   journal.rs    cmd-only cache: input hashes, failure semantics, atomic writes
   exec.rs       subprocess runner with timeouts + TATU_BREW_BIN override
   fsutil.rs    atomic_write
   flags.rs      --force runtime flag (guards)
   report.rs     plan tables, structured failure output, stderr tail truncation
-  main.rs       clap CLI: plan / diff / apply / doctor
+    main.rs       clap CLI: plan / diff / apply / doctor / init (init has
+                  --all, --force, --dump for golden snapshots)
 ```
 
-Data flow: `Manifest::load` → `plan::resolve` → for each step, `provider.check`
-→ if not ok (or journal says failed) → `provider.apply` → journal record for
-cmd steps. Exit code is non-zero when any step fails.
+Data flow: `Manifest::load_layers` (base + overlays) → `plan::resolve` → for
+each step, `provider.check` → if not ok (or journal says failed) →
+`provider.apply` → journal record for cmd steps. `init` scans a machine
+(`collect_from(home)` for the filesystem surfaces, `collect` adds brew,
+plugin registries and crontab) and renders a manifest plus `files/` sources.
+Skipped entries (symlinks, plugin-owned) are reported, never silent.
 
 ## Design invariants
 
