@@ -96,6 +96,12 @@ pub enum Provider {
         /// Destination path (supports `~`).
         path: String,
     },
+    Dir {
+        /// Source directory, relative to the manifest's directory.
+        source: String,
+        /// Destination directory (supports `~`).
+        target: String,
+    },
 }
 
 fn default_true() -> bool {
@@ -114,6 +120,7 @@ impl Provider {
             Provider::JsonMerge { .. } => "json_merge",
             Provider::File { .. } => "file",
             Provider::GitRepo { .. } => "git_repo",
+            Provider::Dir { .. } => "dir",
         }
     }
 }
