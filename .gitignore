@@ -1,2 +1,28 @@
+# --- Rust ---
 /target
+**/*.rs.bk
+
+# --- macOS ---
 .DS_Store
+
+# --- Agent CLI machine state (never commit local config) ---
+.claude/
+.cursor/
+.agents/
+.claude.json
+.mcp.json
+mcp.json
+
+# --- Local planning / session artifacts ---
+plans/
+todos/
+handoffs/
+drafts/
+
+# --- Secrets ---
+.env
+.env.*
+
+# --- tatu local state ---
+state.json
+*.json.tmp
