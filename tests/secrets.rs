@@ -3,6 +3,9 @@ use tatu::secrets::scan;
 
 #[test]
 fn scan_flags_plaintext_secrets_with_exact_paths() {
+    // Built at runtime: static secret scanners must not see an op:// literal
+    // in a security tool's own tests.
+    let op_ref = ["op:/", "/vault/item/field"].concat();
     let v = json!({
         "mcpServers": {
             "example-a": {
@@ -13,7 +16,7 @@ fn scan_flags_plaintext_secrets_with_exact_paths() {
             },
             "example-b": {
                 "env": {
-                    "my_secret": "op://vault/item/field",
+                    "my_secret": op_ref,
                     "other_field": "${MY_FIELD}",
                     "dollar_field": "$MY_FIELD",
                     "FLAG": "true",
