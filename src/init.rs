@@ -17,7 +17,7 @@ use dialoguer::MultiSelect;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::io::IsTerminal;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 /// Everything findable on this machine that tatu can express as steps.
@@ -33,6 +33,14 @@ pub struct Inventory {
     pub plugins: Vec<(String, String, bool)>,
     pub claude_mcp: Vec<String>,
     pub cursor_mcp: Vec<String>,
+    /// Config content: (name, absolute path) of files and personal skill
+    /// directories. Real entries only — symlinks and plugin-synced roots
+    /// are skipped (plugins and repos model those).
+    pub cursor_rules: Vec<(String, PathBuf)>,
+    pub cursor_commands: Vec<(String, PathBuf)>,
+    pub claude_commands: Vec<(String, PathBuf)>,
+    pub cursor_skills: Vec<(String, PathBuf)>,
+    pub claude_skills: Vec<(String, PathBuf)>,
 }
 
 /// The user's checkbox selections, normalized for rendering.
@@ -45,6 +53,11 @@ pub struct Selection {
     pub plugins: Vec<(String, String, bool)>,
     pub claude_mcp: Vec<String>,
     pub cursor_mcp: Vec<String>,
+    pub cursor_rules: Vec<(String, PathBuf)>,
+    pub cursor_commands: Vec<(String, PathBuf)>,
+    pub claude_commands: Vec<(String, PathBuf)>,
+    pub cursor_skills: Vec<(String, PathBuf)>,
+    pub claude_skills: Vec<(String, PathBuf)>,
 }
 
 pub fn collect() -> Result<Inventory> {
@@ -101,6 +114,12 @@ pub fn collect() -> Result<Inventory> {
     let claude_mcp = server_names(&expand_home("~/.claude.json"));
     let cursor_mcp = server_names(&expand_home("~/.cursor/mcp.json"));
 
+    let cursor_rules = md_files(&expand_home("~/.cursor/rules"));
+    let cursor_commands = md_files(&expand_home("~/.cursor/commands"));
+    let claude_commands = md_files(&expand_home("~/.claude/commands"));
+    let cursor_skills = skill_dirs(&expand_home("~/.cursor/skills"));
+    let claude_skills = skill_dirs(&expand_home("~/.claude/skills"));
+
     Ok(Inventory {
         taps,
         formulae,
@@ -109,7 +128,53 @@ pub fn collect() -> Result<Inventory> {
         plugins,
         claude_mcp,
         cursor_mcp,
+        cursor_rules,
+        cursor_commands,
+        claude_commands,
+        cursor_skills,
+        claude_skills,
     })
+}
+
+/// `.mdc`/`.md` files in a config directory, real files only (no symlinks).
+fn md_files(dir: &Path) -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let is_real_file = p.is_file()
+                && std::fs::symlink_metadata(&p)
+                    .map(|m| !m.file_type().is_symlink())
+                    .unwrap_or(false);
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if is_real_file && (name.ends_with(".mdc") || name.ends_with(".md")) {
+                out.push((name, p));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Personal skill directories: real dirs (not symlinks) with a SKILL.md at
+/// the top. Plugin-synced roots (claude-user, claude-synced, ...) are
+/// symlinked by the sync script and fall out via the symlink check.
+fn skill_dirs(dir: &Path) -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let is_real_dir = p.is_dir()
+                && std::fs::symlink_metadata(&p)
+                    .map(|m| !m.file_type().is_symlink())
+                    .unwrap_or(false);
+            if is_real_dir && p.join("SKILL.md").is_file() {
+                out.push((entry.file_name().to_string_lossy().into_owned(), p));
+            }
+        }
+    }
+    out.sort();
+    out
 }
 
 fn read_json(path: &Path) -> Result<Option<Value>> {
@@ -156,14 +221,19 @@ pub fn run_init(manifest: &Path, force: bool, all: bool) -> Result<()> {
     }
     let inv = collect()?;
     println!(
-        "inventory: {} taps, {} formulae, {} casks, {} marketplaces, {} plugins, {} claude mcp servers, {} cursor mcp servers",
+        "inventory: {} taps, {} formulae, {} casks, {} marketplaces, {} plugins, {} claude mcp servers, {} cursor mcp servers, {} cursor rules, {} cursor commands, {} claude commands, {} cursor skills, {} claude skills",
         inv.taps.len(),
         inv.formulae.len(),
         inv.casks.len(),
         inv.marketplaces.len(),
         inv.plugins.len(),
         inv.claude_mcp.len(),
-        inv.cursor_mcp.len()
+        inv.cursor_mcp.len(),
+        inv.cursor_rules.len(),
+        inv.cursor_commands.len(),
+        inv.claude_commands.len(),
+        inv.cursor_skills.len(),
+        inv.claude_skills.len()
     );
 
     let sel = if all {
@@ -175,6 +245,11 @@ pub fn run_init(manifest: &Path, force: bool, all: bool) -> Result<()> {
             plugins: inv.plugins.clone(),
             claude_mcp: inv.claude_mcp.clone(),
             cursor_mcp: inv.cursor_mcp.clone(),
+            cursor_rules: inv.cursor_rules.clone(),
+            cursor_commands: inv.cursor_commands.clone(),
+            claude_commands: inv.claude_commands.clone(),
+            cursor_skills: inv.cursor_skills.clone(),
+            claude_skills: inv.claude_skills.clone(),
         }
     } else if !std::io::stdin().is_terminal() {
         bail!("no terminal for the picker; run from an interactive shell or pass --all")
@@ -233,6 +308,46 @@ pub fn run_init(manifest: &Path, force: bool, all: bool) -> Result<()> {
                 &vec![false; inv.cursor_mcp.len()],
             )?,
         );
+        let cursor_rules = pick_paths(
+            &inv.cursor_rules,
+            &pick(
+                "cursor rules (~/.cursor/rules)",
+                &name_labels(&inv.cursor_rules),
+                &vec![true; inv.cursor_rules.len()],
+            )?,
+        );
+        let cursor_commands = pick_paths(
+            &inv.cursor_commands,
+            &pick(
+                "cursor commands (~/.cursor/commands)",
+                &name_labels(&inv.cursor_commands),
+                &vec![true; inv.cursor_commands.len()],
+            )?,
+        );
+        let claude_commands = pick_paths(
+            &inv.claude_commands,
+            &pick(
+                "claude commands (~/.claude/commands)",
+                &name_labels(&inv.claude_commands),
+                &vec![true; inv.claude_commands.len()],
+            )?,
+        );
+        let cursor_skills = pick_paths(
+            &inv.cursor_skills,
+            &pick(
+                "cursor skills (~/.cursor/skills, personal)",
+                &name_labels(&inv.cursor_skills),
+                &vec![true; inv.cursor_skills.len()],
+            )?,
+        );
+        let claude_skills = pick_paths(
+            &inv.claude_skills,
+            &pick(
+                "claude skills (~/.claude/skills, personal)",
+                &name_labels(&inv.claude_skills),
+                &vec![true; inv.claude_skills.len()],
+            )?,
+        );
         Selection {
             taps,
             formulae,
@@ -241,6 +356,11 @@ pub fn run_init(manifest: &Path, force: bool, all: bool) -> Result<()> {
             plugins,
             claude_mcp,
             cursor_mcp,
+            cursor_rules,
+            cursor_commands,
+            claude_commands,
+            cursor_skills,
+            claude_skills,
         }
     };
 
@@ -268,6 +388,7 @@ pub fn run_init(manifest: &Path, force: bool, all: bool) -> Result<()> {
             &sel.cursor_mcp,
         )?;
     }
+    copy_config_sources(&files_dir, &sel)?;
 
     println!(
         "\nwrote {} ({} steps){}",
@@ -291,6 +412,34 @@ pub fn run_init(manifest: &Path, force: bool, all: bool) -> Result<()> {
     Ok(())
 }
 
+type NamedPath = (String, PathBuf);
+
+/// Copy the chosen rules/commands/skills into the manifest repo so the
+/// generated steps' `source` paths resolve. This is the moment the manifest
+/// repo becomes the source of truth for config content.
+fn copy_config_sources(files_dir: &Path, s: &Selection) -> Result<()> {
+    let file_groups: [(&str, &str, &[NamedPath]); 3] = [
+        ("cursor", "rules", &s.cursor_rules),
+        ("cursor", "commands", &s.cursor_commands),
+        ("claude", "commands", &s.claude_commands),
+    ];
+    for (host, kind, entries) in file_groups {
+        let dir = files_dir.join(format!("{host}-{kind}"));
+        for (name, src) in entries {
+            std::fs::create_dir_all(&dir)?;
+            std::fs::copy(src, dir.join(name))
+                .with_context(|| format!("copy {} failed", src.display()))?;
+        }
+    }
+    for (host, skills) in [("cursor", &s.cursor_skills), ("claude", &s.claude_skills)] {
+        let dir = files_dir.join("skills").join(host);
+        for (name, src) in skills {
+            crate::providers::dir::copy_tree(src, &dir.join(name))?;
+        }
+    }
+    Ok(())
+}
+
 fn pick_indices(all: &[String], chosen: &[usize]) -> Vec<String> {
     chosen.iter().map(|&i| all[i].clone()).collect()
 }
@@ -299,6 +448,12 @@ fn pick_pairs(all: &[(String, String)], chosen: &[usize]) -> Vec<(String, String
 }
 fn pick_triples(all: &[(String, String, bool)], chosen: &[usize]) -> Vec<(String, String, bool)> {
     chosen.iter().map(|&i| all[i].clone()).collect()
+}
+fn pick_paths(all: &[(String, PathBuf)], chosen: &[usize]) -> Vec<(String, PathBuf)> {
+    chosen.iter().map(|&i| all[i].clone()).collect()
+}
+fn name_labels(v: &[(String, PathBuf)]) -> Vec<String> {
+    v.iter().map(|(n, _)| n.clone()).collect()
 }
 fn pair_labels(v: &[(String, String)]) -> Vec<String> {
     v.iter().map(|(n, r)| format!("{n} ({r})")).collect()
@@ -460,14 +615,57 @@ pub fn render(s: &Selection) -> String {
 
     if !s.claude_mcp.is_empty() {
         out.push_str("# --- mcp ---\n\n");
-        out.push_str(&format!(
-            "[[step]]\nid = \"mcp-claude\"\ngroup = \"mcp\"\nprovider = \"json_merge\"\ntarget = \"~/.claude.json\"\nsource = \"files/claude-mcp.json\"\n\n"
-        ));
+        out.push_str(
+            "[[step]]\nid = \"mcp-claude\"\ngroup = \"mcp\"\nprovider = \"json_merge\"\ntarget = \"~/.claude.json\"\nsource = \"files/claude-mcp.json\"\n\n",
+        );
     }
     if !s.cursor_mcp.is_empty() {
         out.push_str(
             "[[step]]\nid = \"mcp-cursor\"\ngroup = \"mcp\"\nprovider = \"json_merge\"\ntarget = \"~/.cursor/mcp.json\"\nsource = \"files/cursor-mcp.json\"\n\n",
         );
+    }
+
+    if !s.cursor_rules.is_empty() || !s.cursor_commands.is_empty() || !s.claude_commands.is_empty()
+    {
+        out.push_str("# --- config: rules and commands ---\n\n");
+        for (name, _) in &s.cursor_rules {
+            let id = unique(format!("rule-cursor-{}", slug(name)), &mut seen);
+            out.push_str(&format!(
+                "[[step]]\nid = {}\ngroup = \"rules\"\nprovider = \"file\"\nsource = {}\ntarget = {}\nmode = \"whole\"\nforce = true\n\n",
+                toml_str(&id),
+                toml_str(&format!("files/cursor-rules/{name}")),
+                toml_str(&format!("~/.cursor/rules/{name}"))
+            ));
+        }
+        for (host, entries) in [
+            ("cursor", &s.cursor_commands),
+            ("claude", &s.claude_commands),
+        ] {
+            for (name, _) in entries {
+                let id = unique(format!("command-{host}-{}", slug(name)), &mut seen);
+                out.push_str(&format!(
+                    "[[step]]\nid = {}\ngroup = \"commands\"\nprovider = \"file\"\nsource = {}\ntarget = {}\nmode = \"whole\"\nforce = true\n\n",
+                    toml_str(&id),
+                    toml_str(&format!("files/{host}-commands/{name}")),
+                    toml_str(&format!("~/.{host}/commands/{name}"))
+                ));
+            }
+        }
+    }
+
+    if !s.cursor_skills.is_empty() || !s.claude_skills.is_empty() {
+        out.push_str("# --- config: personal skills ---\n\n");
+        for (host, skills) in [("cursor", &s.cursor_skills), ("claude", &s.claude_skills)] {
+            for (name, _) in skills {
+                let id = unique(format!("skill-{host}-{}", slug(name)), &mut seen);
+                out.push_str(&format!(
+                    "[[step]]\nid = {}\ngroup = \"skills\"\nprovider = \"dir\"\nsource = {}\ntarget = {}\n\n",
+                    toml_str(&id),
+                    toml_str(&format!("files/skills/{host}/{name}")),
+                    toml_str(&format!("~/.{host}/skills/{name}"))
+                ));
+            }
+        }
     }
 
     out
