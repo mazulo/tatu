@@ -1,0 +1,12 @@
+//! Tatu — the animal that carries its house on its back.
+//!
+//! A Rust CLI that makes every new machine home: idempotent, declarative
+//! setup replication for Claude Code / Cursor.
+
+pub mod exec;
+pub mod journal;
+pub mod manifest;
+pub mod plan;
+pub mod provider;
+pub mod providers;
+pub mod report;
