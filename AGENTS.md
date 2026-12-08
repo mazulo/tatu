@@ -19,15 +19,21 @@ non-negotiable.
 
 ```bash
 cargo build                      # build
-cargo test                       # all tests (fast, no network beyond none)
+cargo nextest run --profile ci   # fast test runner (the CI profile: 1 retry)
 cargo fmt                        # format before every commit
-cargo run -- plan --manifest example/tatu.toml
+cargo clippy --all-targets -- -D warnings   # CI enforces this
+cargo deny check                 # licenses + advisories (deny.toml)
+./target/debug/tatu plan --manifest example/tatu.toml
 ./target/debug/tatu doctor       # prerequisites probe
 ./target/debug/tatu apply --manifest example/tatu.toml --only demo --yes
 ```
 
-CI tests use `TATU_BREW_BIN` to point brew providers at a fake shell script.
-Never run the real `brew install` from tests.
+CI (`.github/workflows/ci.yml`) runs on every PR and push to main: one
+blocking job (fmt + clippy -D warnings + nextest, ubuntu, rust-cache,
+target < 10 min) and one parallel audit lane (cargo-deny + cargo-machete).
+CI tests use `TATU_BREW_BIN` to point brew providers at a fake shell
+script; never run the real `brew install` from tests. Toolchain is pinned
+in `rust-toolchain.toml` (stable, minimal profile).
 
 ## Architecture
 
