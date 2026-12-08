@@ -18,6 +18,10 @@ pub struct Manifest {
     #[serde(rename = "step")]
     #[serde(default)]
     pub steps: Vec<Step>,
+    /// Overlay layers only: ids of accumulated steps to drop before this
+    /// layer's own steps merge in.
+    #[serde(default)]
+    pub remove: Vec<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -128,16 +132,131 @@ pub enum ManifestError {
     UnknownDep(String, String),
     #[error("dependency cycle involving {0:?}")]
     Cycle(String),
+    #[error("{overlay}: remove of unknown step id {id}")]
+    UnknownRemove { overlay: String, id: String },
+    #[error("overlay {overlay} has schema_version {found}, base has {base}")]
+    OverlaySchema {
+        overlay: PathBuf,
+        found: i64,
+        base: i64,
+    },
+}
+
+/// What one overlay layer did to the accumulated manifest.
+#[derive(Debug)]
+pub struct LayerReport {
+    pub name: String,
+    pub added: usize,
+    pub replaced: usize,
+    pub removed: usize,
+}
+
+/// Layer loading summary for the CLI's layer line.
+#[derive(Debug)]
+pub struct LayersSummary {
+    pub base: String,
+    pub base_steps: usize,
+    pub layers: Vec<LayerReport>,
+}
+
+impl Manifest {
+    /// Load the base manifest and fold overlay layers on top of it.
+    ///
+    /// Layer semantics (the M3 core), applied per overlay in order: first
+    /// drop the accumulated steps listed in `remove`; then steps whose `id`
+    /// already exists REPLACE the accumulated step, and new ids are
+    /// appended. Every layer must match the base's schema_version, and the
+    /// merged manifest is validated (unique ids, known deps) before use.
+    pub fn load_layers(
+        base: &Path,
+        overlays: &[PathBuf],
+    ) -> Result<(Manifest, LayersSummary), ManifestError> {
+        let mut merged = Self::parse_raw(base)?;
+        if merged.schema_version != SCHEMA_VERSION {
+            return Err(ManifestError::Schema {
+                found: merged.schema_version,
+                supported: SCHEMA_VERSION,
+            });
+        }
+        merged.validate()?;
+        let mut summary = LayersSummary {
+            base: base
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| base.to_string_lossy().into_owned()),
+            base_steps: merged.steps.len(),
+            layers: Vec::new(),
+        };
+        let mut reports = Vec::new();
+        for overlay in overlays {
+            let layer = Self::parse_raw(overlay)?;
+            if layer.schema_version != merged.schema_version {
+                return Err(ManifestError::OverlaySchema {
+                    overlay: overlay.to_path_buf(),
+                    found: layer.schema_version,
+                    base: merged.schema_version,
+                });
+            }
+            let name = overlay
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_else(|| overlay.to_string_lossy().into_owned());
+            let mut report = LayerReport {
+                name,
+                added: 0,
+                replaced: 0,
+                removed: 0,
+            };
+            // A layer shadowing its own steps is an author error — without
+            // this, the second same-id step would silently replace the first.
+            let mut layer_ids: std::collections::HashSet<&str> = std::collections::HashSet::new();
+            for s in &layer.steps {
+                if !layer_ids.insert(s.id.as_str()) {
+                    return Err(ManifestError::DuplicateId(s.id.clone()));
+                }
+            }
+            if !layer.remove.is_empty() {
+                let known: std::collections::HashSet<&str> =
+                    merged.steps.iter().map(|s| s.id.as_str()).collect();
+                for id in &layer.remove {
+                    if !known.contains(id.as_str()) {
+                        return Err(ManifestError::UnknownRemove {
+                            overlay: report.name.clone(),
+                            id: id.clone(),
+                        });
+                    }
+                }
+                let drop: std::collections::HashSet<&str> =
+                    layer.remove.iter().map(|s| s.as_str()).collect();
+                let before = merged.steps.len();
+                merged.steps.retain(|s| !drop.contains(s.id.as_str()));
+                report.removed = before - merged.steps.len();
+            }
+            for step in layer.steps {
+                match merged.steps.iter().position(|x| x.id == step.id) {
+                    Some(i) => {
+                        merged.steps[i] = step;
+                        report.replaced += 1;
+                    }
+                    None => {
+                        merged.steps.push(step);
+                        report.added += 1;
+                    }
+                }
+            }
+            if report.added > 0 || report.replaced > 0 || report.removed > 0 {
+                reports.push(report);
+            }
+        }
+        merged.validate()?;
+        summary.layers = reports;
+        Ok((merged, summary))
+    }
 }
 
 impl Manifest {
     pub fn load(path: &Path) -> Result<Manifest, ManifestError> {
-        let text = std::fs::read_to_string(path)
-            .map_err(|_| ManifestError::NotFound(path.to_path_buf()))?;
-        let m: Manifest = toml::from_str(&text).map_err(|e| ManifestError::Parse {
-            path: path.to_path_buf(),
-            msg: e.to_string(),
-        })?;
+        let m = Self::parse_raw(path)?;
         if m.schema_version != SCHEMA_VERSION {
             return Err(ManifestError::Schema {
                 found: m.schema_version,
@@ -146,6 +265,18 @@ impl Manifest {
         }
         m.validate()?;
         Ok(m)
+    }
+
+    /// Read and parse a manifest file without the schema-version gate or
+    /// cross-step validation — layers are validated after merging, because
+    /// an overlay may depend on base steps.
+    fn parse_raw(path: &Path) -> Result<Manifest, ManifestError> {
+        let text = std::fs::read_to_string(path)
+            .map_err(|_| ManifestError::NotFound(path.to_path_buf()))?;
+        toml::from_str(&text).map_err(|e| ManifestError::Parse {
+            path: path.to_path_buf(),
+            msg: e.to_string(),
+        })
     }
 
     pub fn validate(&self) -> Result<(), ManifestError> {

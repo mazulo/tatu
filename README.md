@@ -19,6 +19,18 @@ tatu apply --only brew      # just one group
 tatu apply --yes            # unattended (skips cmd confirmation)
 ```
 
+Layers — compose a manifest from a shared base plus personal deltas:
+
+```bash
+tatu plan --manifest base.toml --overlay personal.toml
+tatu plan --manifest base.toml --overlay a.toml --overlay b.toml
+```
+
+Overlay steps REPLACE base steps by `id`; new ids append; `remove = [...]`
+drops base steps. The `layers:` line reports every layer's effect. This is
+how one shared base serves many machines — and how a personal manifest
+stays out of what other people apply.
+
 Manifest (`tatu.toml`):
 
 ```toml

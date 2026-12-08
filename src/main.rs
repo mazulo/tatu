@@ -17,9 +17,13 @@ use tatu::{exec, journal, manifest::Manifest, plan};
     about = "Tatu — idempotent, declarative setup replication"
 )]
 struct Cli {
-    /// Path to the manifest
+    /// Path to the base manifest
     #[arg(long, global = true, default_value = "tatu.toml")]
     manifest: PathBuf,
+    /// Overlay layer on top of the base manifest (repeatable). Steps replace
+    /// base steps by id; new ids append; `remove` drops base steps.
+    #[arg(long = "overlay", global = true, value_name = "FILE")]
+    overlays: Vec<PathBuf>,
 
     #[command(subcommand)]
     command: Command,
@@ -80,8 +84,18 @@ fn main() -> ExitCode {
 fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
         Command::Doctor => doctor(&cli.manifest),
-        Command::Plan { only, skip } => show(&cli.manifest, only.as_deref(), skip.as_deref()),
-        Command::Diff { only, skip } => show(&cli.manifest, only.as_deref(), skip.as_deref()),
+        Command::Plan { only, skip } => show(
+            &cli.manifest,
+            &cli.overlays,
+            only.as_deref(),
+            skip.as_deref(),
+        ),
+        Command::Diff { only, skip } => show(
+            &cli.manifest,
+            &cli.overlays,
+            only.as_deref(),
+            skip.as_deref(),
+        ),
         Command::Apply {
             only,
             skip,
@@ -91,6 +105,7 @@ fn run(cli: Cli) -> Result<ExitCode> {
             force,
         } => apply(
             &cli.manifest,
+            &cli.overlays,
             only.as_deref(),
             skip.as_deref(),
             dry_run,
@@ -101,9 +116,22 @@ fn run(cli: Cli) -> Result<ExitCode> {
     }
 }
 
-fn load_manifest(path: &Path) -> Result<Manifest> {
-    let m = Manifest::load(path).map_err(|e| anyhow::anyhow!("{e}"))?;
-    Ok(m)
+fn load_layers(
+    path: &Path,
+    overlays: &[PathBuf],
+) -> Result<(Manifest, tatu::manifest::LayersSummary)> {
+    Manifest::load_layers(path, overlays).map_err(|e| anyhow::anyhow!("{e}"))
+}
+
+fn print_layers(summary: &tatu::manifest::LayersSummary, total: usize) {
+    let mut line = format!("layers: {} ({} steps)", summary.base, summary.base_steps);
+    for r in &summary.layers {
+        line.push_str(&format!(
+            " + {} (+{} new, {} replaced, {} removed)",
+            r.name, r.added, r.replaced, r.removed
+        ));
+    }
+    println!("{line} -> {total} steps");
 }
 
 /// The manifest's directory: where relative `source` paths resolve from.
@@ -114,10 +142,17 @@ fn manifest_base(path: &Path) -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-fn show(path: &Path, only: Option<&[String]>, skip: Option<&[String]>) -> Result<ExitCode> {
-    let m = load_manifest(path)?;
+#[allow(clippy::too_many_arguments)]
+fn show(
+    path: &Path,
+    overlays: &[PathBuf],
+    only: Option<&[String]>,
+    skip: Option<&[String]>,
+) -> Result<ExitCode> {
+    let (m, summary) = load_layers(path, overlays)?;
     let base = manifest_base(path);
     let planned = plan::resolve(&m, &base, only, skip).map_err(|e| anyhow::anyhow!("{e}"))?;
+    print_layers(&summary, planned.len());
     let mut rows = Vec::new();
     let mut failures = Vec::new();
     for p in &planned {
@@ -152,6 +187,7 @@ fn show(path: &Path, only: Option<&[String]>, skip: Option<&[String]>) -> Result
 #[allow(clippy::too_many_arguments)]
 fn apply(
     path: &Path,
+    overlays: &[PathBuf],
     only: Option<&[String]>,
     skip: Option<&[String]>,
     dry_run: bool,
@@ -160,9 +196,10 @@ fn apply(
     force: bool,
 ) -> Result<ExitCode> {
     tatu::flags::set_force(force);
-    let m = load_manifest(path)?;
+    let (m, summary) = load_layers(path, overlays)?;
     let base = manifest_base(path);
     let planned = plan::resolve(&m, &base, only, skip).map_err(|e| anyhow::anyhow!("{e}"))?;
+    print_layers(&summary, planned.len());
     let state_path = journal::default_path();
     let mut jr = journal::Journal::load(&state_path);
     println!(
