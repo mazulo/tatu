@@ -7,7 +7,7 @@ fn scan_flags_plaintext_secrets_with_exact_paths() {
         "mcpServers": {
             "grafana": {
                 "env": {
-                    "GRAFANA_SERVICE_ACCOUNT_TOKEN": "glsa_realtoken123",
+                    "GRAFANA_SERVICE_ACCOUNT_TOKEN": "plain-value-not-a-real-credential",
                     "REGION": "us-central1"
                 }
             },
@@ -35,7 +35,7 @@ fn scan_flags_plaintext_secrets_with_exact_paths() {
 fn scan_descends_into_arrays_and_nested_keys() {
     let v = json!({
         "servers": [
-            {"name": "a", "password": "hunter2"},
+            {"name": "a", "password": "plain-text-value"},
             {"name": "b", "password": ""}
         ]
     });
@@ -53,7 +53,7 @@ fn json_merge_caveats_flag_the_secret_paths() {
     let source = dir.path().join("desired.json");
     std::fs::write(
         &source,
-        r#"{"mcpServers": {"g": {"env": {"TOKEN_X": "abc123"}}}}"#,
+        r#"{"mcpServers": {"g": {"env": {"TOKEN_X": "plain-value"}}}}"#,
     )
     .unwrap();
     let jm = JsonMerge {
