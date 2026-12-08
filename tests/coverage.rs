@@ -521,3 +521,150 @@ target = "~/.claude/CLAUDE.md"
     assert!(!row.covered);
     assert_eq!(row.covering, vec!["claude-md"]);
 }
+
+#[test]
+fn waivers_flag_uncovered_surfaces_and_reject_typos() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("tatu.toml");
+    std::fs::write(
+        &path,
+        r#"
+schema_version = 1
+
+[coverage]
+waive = ["claude.crontab", "cross.brew"]
+"#,
+    )
+    .unwrap();
+    let m = Manifest::load(&path).unwrap();
+    let rows = tatu::coverage::report(&m).unwrap();
+    let row = |key: &str| rows.iter().find(|r| r.entry.key == key).unwrap();
+    // no cron or brew steps exist, but both are waived: not covered, not
+    // missing either
+    assert!(!row("claude.crontab").covered);
+    assert!(row("claude.crontab").waived);
+    assert!(row("cross.brew").waived);
+    // a surface that is neither covered nor waived stays missing
+    assert!(!row("cursor.rules").covered && !row("cursor.rules").waived);
+
+    // waiving an unknown key must error, not pass silently
+    let bad = dir.path().join("bad.toml");
+    std::fs::write(
+        &bad,
+        r#"
+schema_version = 1
+
+[coverage]
+waive = ["claude.cr0ntab"]
+"#,
+    )
+    .unwrap();
+    let m = Manifest::load(&bad).unwrap();
+    assert!(matches!(
+        tatu::coverage::report(&m).unwrap_err(),
+        tatu::coverage::CoverageError::UnknownWaiver(_)
+    ));
+}
+
+#[test]
+fn drift_lists_machine_items_no_step_targets() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    // two machine rules, one shipped by a manifest step
+    std::fs::create_dir_all(h.join(".cursor/rules")).unwrap();
+    std::fs::write(h.join(".cursor/rules/shipped.mdc"), "x").unwrap();
+    std::fs::write(h.join(".cursor/rules/orphan.mdc"), "x").unwrap();
+    std::fs::create_dir_all(h.join(".claude/skills/personal")).unwrap();
+    std::fs::write(h.join(".claude/skills/personal/SKILL.md"), "x").unwrap();
+    // an unmanaged personal skill dir covered by a dir step
+    std::fs::create_dir_all(h.join(".cursor/skills/owned")).unwrap();
+    std::fs::write(h.join(".cursor/skills/owned/SKILL.md"), "x").unwrap();
+
+    let path = dir.path().join("tatu.toml");
+    std::fs::write(
+        &path,
+        r#"
+schema_version = 1
+
+[[step]]
+id = "rule-shipped"
+group = "cursor"
+provider = "file"
+source = "files/shipped.mdc"
+target = "~/.cursor/rules/shipped.mdc"
+mode = "whole"
+force = true
+
+[[step]]
+id = "skill-owned"
+group = "skills"
+provider = "dir"
+source = "files/owned"
+target = "~/.cursor/skills/owned"
+
+[[step]]
+id = "watcher"
+group = "launchd"
+provider = "launchd"
+label = "com.example.watcher"
+source = "files/watcher.plist"
+"#,
+    )
+    .unwrap();
+    let m = Manifest::load(&path).unwrap();
+    let rows = tatu::coverage::drift(&m, h).unwrap();
+    let row = |key: &str| rows.iter().find(|(k, _)| k == key);
+    let cursor_rules = row("cursor.rules").expect("cursor.rules drift");
+    assert_eq!(cursor_rules.1, vec!["~/.cursor/rules/orphan.mdc"]);
+    let skills = row("claude.skills").expect("claude.skills drift");
+    assert_eq!(skills.1, vec!["~/.claude/skills/personal"]);
+    // the shipped rule and the dir-covered skill do not appear
+    assert!(row("cursor.skills").is_none());
+}
+
+#[test]
+fn drift_counts_launchd_managed_plists_as_covered() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = tempfile::tempdir().unwrap();
+    let h = home.path();
+    // one plist managed by a launchd step, one orphan
+    std::fs::create_dir_all(h.join("Library/LaunchAgents")).unwrap();
+    std::fs::write(
+        h.join("Library/LaunchAgents/com.example.watcher.plist"),
+        "<plist/>",
+    )
+    .unwrap();
+    std::fs::write(
+        h.join("Library/LaunchAgents/com.example.orphan.plist"),
+        "<plist/>",
+    )
+    .unwrap();
+    let path = dir.path().join("tatu.toml");
+    std::fs::write(
+        &path,
+        r#"
+schema_version = 1
+
+[[step]]
+id = "watcher"
+group = "launchd"
+provider = "launchd"
+label = "com.example.watcher"
+source = "files/watcher.plist"
+"#,
+    )
+    .unwrap();
+    let m = Manifest::load(&path).unwrap();
+    let rows = tatu::coverage::drift(&m, h).unwrap();
+    let launchd = rows
+        .iter()
+        .find(|(k, _)| k == "claude.launchd")
+        .expect("claude.launchd drift row");
+    // the managed plist is covered via the label-derived path; only the
+    // orphan shows up
+    assert_eq!(
+        launchd.1,
+        vec!["~/Library/LaunchAgents/com.example.orphan.plist".to_string()]
+    );
+}
