@@ -1,7 +1,7 @@
 use anyhow::Result;
 use clap::{Parser, Subcommand};
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 use tatu::report::{Row, StepFailure, print_failures, print_rows};
@@ -101,20 +101,20 @@ fn run(cli: Cli) -> Result<ExitCode> {
     }
 }
 
-fn load_manifest(path: &PathBuf) -> Result<Manifest> {
+fn load_manifest(path: &Path) -> Result<Manifest> {
     let m = Manifest::load(path).map_err(|e| anyhow::anyhow!("{e}"))?;
     Ok(m)
 }
 
 /// The manifest's directory: where relative `source` paths resolve from.
-fn manifest_base(path: &PathBuf) -> PathBuf {
+fn manifest_base(path: &Path) -> PathBuf {
     path.parent()
         .filter(|p| !p.as_os_str().is_empty())
         .map(|p| p.to_path_buf())
         .unwrap_or_else(|| PathBuf::from("."))
 }
 
-fn show(path: &PathBuf, only: Option<&[String]>, skip: Option<&[String]>) -> Result<ExitCode> {
+fn show(path: &Path, only: Option<&[String]>, skip: Option<&[String]>) -> Result<ExitCode> {
     let m = load_manifest(path)?;
     let base = manifest_base(path);
     let planned = plan::resolve(&m, &base, only, skip).map_err(|e| anyhow::anyhow!("{e}"))?;
@@ -148,7 +148,7 @@ fn show(path: &PathBuf, only: Option<&[String]>, skip: Option<&[String]>) -> Res
 
 #[allow(clippy::too_many_arguments)]
 fn apply(
-    path: &PathBuf,
+    path: &Path,
     only: Option<&[String]>,
     skip: Option<&[String]>,
     dry_run: bool,
@@ -265,7 +265,7 @@ fn apply(
     Ok(ExitCode::SUCCESS)
 }
 
-fn doctor(manifest_path: &PathBuf) -> Result<ExitCode> {
+fn doctor(manifest_path: &Path) -> Result<ExitCode> {
     println!("tatu doctor");
     let mut problems = 0;
     for bin in [
