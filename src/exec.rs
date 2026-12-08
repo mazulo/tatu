@@ -31,6 +31,7 @@ pub fn resolve(name: &str) -> String {
         "launchctl" => {
             std::env::var("TATU_LAUNCHCTL_BIN").unwrap_or_else(|_| "launchctl".to_string())
         }
+        "op" => std::env::var("TATU_OP_BIN").unwrap_or_else(|_| "op".to_string()),
         n => n.to_string(),
     }
 }

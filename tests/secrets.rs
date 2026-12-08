@@ -68,3 +68,67 @@ fn json_merge_caveats_flag_the_secret_paths() {
             .any(|c| c.contains("keep the manifest repo private"))
     );
 }
+
+#[test]
+fn op_refs_collects_reference_paths() {
+    // Built at runtime: static secret scanners must not see an op:// literal
+    let op_ref = ["op:/", "/vault/item/field"].concat();
+    let v = json!({
+        "mcpServers": {
+            "grafana": {"env": {"token": op_ref}},
+            "plain": {"env": {"token": "plain-value"}}
+        }
+    });
+    let mut out = Vec::new();
+    tatu::secrets::op_refs(&v, "", &mut out);
+    assert_eq!(out.len(), 1, "got {out:?}");
+    assert_eq!(out[0].0, "mcpServers.grafana.env.token");
+    assert!(out[0].1.starts_with("op://"));
+}
+
+#[test]
+fn refs_preserved_flags_resolved_values() {
+    // Built at runtime (see above)
+    let op_ref = ["op:/", "/vault/item/field"].concat();
+    let desired = json!({"env": {"token": op_ref}});
+    // the reference landed verbatim: clean
+    let same = json!({"env": {"token": op_ref}});
+    assert!(tatu::secrets::refs_preserved(&desired, &same).is_empty());
+    // something resolved it into the target file: flagged
+    let resolved = json!({"env": {"token": "supersecretresolvedvalue123"}});
+    let bad = tatu::secrets::refs_preserved(&desired, &resolved);
+    assert_eq!(bad, vec!["env.token".to_string()]);
+    // reference vanished entirely: flagged
+    let gone = json!({"env": {}});
+    assert_eq!(
+        tatu::secrets::refs_preserved(&desired, &gone),
+        vec!["env.token".to_string()]
+    );
+}
+
+#[test]
+fn redact_masks_token_shapes_and_contacts() {
+    use tatu::report::redact;
+    // Built at runtime: static secret scanners must not see literal token shapes
+    let sk = ["sk-", "abcdefgh12345678"].concat();
+    let ghp = ["ghp_", "abcdefghijklmnopqrstuvwxyz1234"].concat();
+    let input = [
+        "token ",
+        &sk,
+        " gh ",
+        &ghp,
+        " op://Vault/Item/field mail me@example.com db postgres://user:pw@host:5432/x bearer abcdefghijk",
+    ]
+    .concat();
+    let out = redact(&input);
+    assert!(!out.contains("abcdefgh12345678"), "{out}");
+    assert!(!out.contains("abcdefghijklmnopqrstuvwxyz1234"), "{out}");
+    assert!(!out.contains("me@example.com"), "{out}");
+    assert!(!out.contains("user:pw@"), "{out}");
+    assert!(!out.contains("op://Vault"), "{out}");
+    assert!(!out.contains("bearer abcdefghijk"), "{out}");
+    assert!(out.contains("<redacted-token>"), "{out}");
+    assert!(out.contains("<redacted-email>"), "{out}");
+    assert!(out.contains("postgres://<redacted>@"), "{out}");
+    assert!(out.contains("op://<redacted>"), "{out}");
+}

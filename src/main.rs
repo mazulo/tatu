@@ -65,6 +65,12 @@ enum Command {
         /// Skip the running-app guard on guarded providers (json_merge)
         #[arg(long)]
         force: bool,
+        /// Open a GitHub issue with the redacted failure report (via gh)
+        #[arg(long)]
+        report_issue: bool,
+        /// Target repo for --report-issue (owner/name)
+        #[arg(long, requires = "report_issue", value_name = "OWNER/NAME")]
+        issue_repo: Option<String>,
     },
     /// Check prerequisites and environment health
     Doctor {
@@ -74,6 +80,10 @@ enum Command {
         /// With --coverage: also list machine items no step targets
         #[arg(long, requires = "coverage")]
         drift: bool,
+        /// Validate op:// references and report plaintext secrets in
+        /// json_merge sources and live targets
+        #[arg(long)]
+        secrets: bool,
         /// Home dir to scan for --drift (default $HOME)
         #[arg(long, value_name = "DIR")]
         home: Option<PathBuf>,
@@ -109,8 +119,9 @@ fn run(cli: Cli) -> Result<ExitCode> {
         Command::Doctor {
             coverage,
             drift,
+            secrets,
             home,
-        } => doctor(&cli.manifest, &cli.overlays, coverage, drift, home),
+        } => doctor(&cli.manifest, &cli.overlays, coverage, drift, secrets, home),
         Command::Init { force, all, dump } => {
             init::run_init(&cli.manifest, force, all, dump)?;
             Ok(ExitCode::SUCCESS)
@@ -134,6 +145,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
             yes,
             continue_on_error,
             force,
+            report_issue,
+            issue_repo,
         } => apply(
             &cli.manifest,
             &cli.overlays,
@@ -143,6 +156,8 @@ fn run(cli: Cli) -> Result<ExitCode> {
             yes,
             continue_on_error,
             force,
+            report_issue,
+            issue_repo,
         ),
     }
 }
@@ -225,6 +240,8 @@ fn apply(
     yes: bool,
     continue_on_error: bool,
     force: bool,
+    report_issue: bool,
+    issue_repo: Option<String>,
 ) -> Result<ExitCode> {
     tatu::flags::set_force(force);
     let (m, summary) = load_layers(path, overlays)?;
@@ -334,9 +351,77 @@ fn apply(
     );
     if !failures.is_empty() {
         print_failures(&failures);
+        let report_path = write_failure_report(&failures)?;
+        println!("  report: {}", report_path.display());
+        if report_issue {
+            let repo = issue_repo.unwrap_or_default();
+            if repo.is_empty() {
+                println!("  --report-issue needs --issue-repo OWNER/NAME");
+            } else {
+                open_failure_issue(&repo, &failures, &report_path)?;
+            }
+        }
         return Ok(ExitCode::FAILURE);
     }
     Ok(ExitCode::SUCCESS)
+}
+
+/// Local-first failure report, redacted: no resolved tokens, references,
+/// emails or connection strings leave the machine unmasked.
+fn write_failure_report(failures: &[StepFailure]) -> Result<PathBuf> {
+    use tatu::report::{redact, truncate};
+    let dir = journal::expand_home("~/.local/state/tatu/reports");
+    std::fs::create_dir_all(&dir)?;
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let path = dir.join(format!("apply-{ts}.md"));
+    let mut body = String::from("# tatu apply failure report\n\n");
+    for f in failures {
+        body.push_str(&format!(
+            "## [{}] {}\n\n- action: {}\n- error: {}\n- hint: {}\n\n",
+            f.kind,
+            f.id,
+            redact(&truncate(&f.action, 80)),
+            redact(&f.error),
+            f.hint
+        ));
+    }
+    std::fs::write(&path, body)?;
+    Ok(path)
+}
+
+/// Open a GitHub issue with the redacted report via gh; on any failure,
+/// keep it local and print where to paste it.
+fn open_failure_issue(repo: &str, failures: &[StepFailure], report_path: &Path) -> Result<()> {
+    use tatu::report::redact;
+    let title = redact(&format!("tatu apply failed: {} step(s)", failures.len()));
+    let body = std::fs::read_to_string(report_path)?;
+    let out = exec::run_bin_input(
+        "gh",
+        &[
+            "issue",
+            "create",
+            "--repo",
+            repo,
+            "--title",
+            &title,
+            "--body-file",
+            "-",
+        ],
+        Some(&body),
+        Duration::from_secs(30),
+    )?;
+    if out.success() {
+        println!("  issue: {}", out.stdout.trim());
+    } else {
+        println!(
+            "  gh failed (not authenticated?); report is at {} — paste it into https://github.com/{repo}/issues/new",
+            report_path.display()
+        );
+    }
+    Ok(())
 }
 
 fn doctor(
@@ -344,6 +429,7 @@ fn doctor(
     overlays: &[PathBuf],
     coverage: bool,
     drift: bool,
+    secrets: bool,
     home: Option<PathBuf>,
 ) -> Result<ExitCode> {
     println!("tatu doctor");
@@ -432,6 +518,47 @@ fn doctor(
                         }
                     }
                 }
+            }
+            Err(e) => {
+                println!("    ERROR loading manifest layers: {e:#}");
+                problems += 1;
+            }
+        }
+    }
+    if secrets {
+        println!("  secrets (op:// refs and plaintext tokens)");
+        match load_layers(manifest_path, overlays) {
+            Ok((m, _)) => {
+                let base = manifest_base(manifest_path);
+                let r = tatu::secrets::doctor_report(&m, &base);
+                use tatu::secrets::RefOutcome;
+                let ok_refs = r
+                    .refs
+                    .iter()
+                    .filter(|(_, _, o)| matches!(o, RefOutcome::Ok))
+                    .count();
+                println!("    refs: {ok_refs} ok, {} broken", r.refs.len() - ok_refs);
+                for (where_, dot, outcome) in &r.refs {
+                    if let RefOutcome::Broken(msg) = outcome {
+                        println!(
+                            "      broken: {where_} {dot} — {}",
+                            tatu::report::redact(msg)
+                        );
+                    }
+                }
+                println!("    plaintext: {} value(s)", r.plaintext.len());
+                for (where_, dot) in r.plaintext.iter().take(10) {
+                    println!("      {where_}: {dot}");
+                }
+                if r.plaintext.len() > 10 {
+                    println!("      ... and {} more", r.plaintext.len() - 10);
+                }
+                if !r.plaintext.is_empty() {
+                    println!(
+                        "    move plaintext values to op:// references and keep the manifest repo private"
+                    );
+                }
+                problems += r.problems();
             }
             Err(e) => {
                 println!("    ERROR loading manifest layers: {e:#}");

@@ -177,7 +177,7 @@ impl Provider for JsonMerge {
         }
         let desired = self.desired()?;
         let merged = match self.current()? {
-            None => desired,
+            None => desired.clone(),
             Some(mut current) => {
                 merge(&mut current, &desired);
                 current
@@ -189,6 +189,20 @@ impl Provider for JsonMerge {
                 .with_context(|| format!("backup to {} failed", bak.display()))?;
         }
         fsutil::atomic_write(&self.target, &serde_json::to_vec_pretty(&merged)?)?;
+        // Post-check: op:// references must land as references, never as
+        // resolved values — a resolved token in the target file is a
+        // secret persisted on disk; roll the backup back and fail.
+        let written = self.current()?.context("re-read after write failed")?;
+        let unpreserved = crate::secrets::refs_preserved(&desired, &written);
+        if !unpreserved.is_empty() {
+            let bak = self.target.with_extension("json.tatu-bak");
+            let _ = std::fs::copy(&bak, &self.target);
+            bail!(
+                "op:// references were not preserved at {} — restored {} from backup; refusing to persist resolved secrets",
+                unpreserved.join(", "),
+                self.target.display()
+            );
+        }
         Ok(())
     }
 }
