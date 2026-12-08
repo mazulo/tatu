@@ -6,6 +6,7 @@
 pub mod exec;
 pub mod flags;
 pub mod fsutil;
+pub mod init;
 pub mod journal;
 pub mod manifest;
 pub mod plan;
