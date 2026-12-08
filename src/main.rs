@@ -1,0 +1,295 @@
+use anyhow::Result;
+use clap::{Parser, Subcommand};
+use std::io::Write;
+use std::path::PathBuf;
+use std::process::ExitCode;
+use std::time::Duration;
+use tatu::report::{Row, StepFailure, print_failures, print_rows};
+use tatu::{exec, journal, manifest::Manifest, plan};
+
+/// Tatu — the animal that carries its house on its back.
+///
+/// Idempotent, declarative setup replication for Claude Code / Cursor.
+#[derive(Parser)]
+#[command(
+    name = "tatu",
+    version,
+    about = "Tatu — idempotent, declarative setup replication"
+)]
+struct Cli {
+    /// Path to the manifest
+    #[arg(long, global = true, default_value = "tatu.toml")]
+    manifest: PathBuf,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Show what apply would do, without doing it
+    Plan {
+        /// Only these groups (comma-separated)
+        #[arg(long, value_delimiter = ',')]
+        only: Option<Vec<String>>,
+        /// Skip these groups (comma-separated)
+        #[arg(long, value_delimiter = ',')]
+        skip: Option<Vec<String>>,
+    },
+    /// Show drift without changing anything (same checks as plan)
+    Diff {
+        #[arg(long, value_delimiter = ',')]
+        only: Option<Vec<String>>,
+        #[arg(long, value_delimiter = ',')]
+        skip: Option<Vec<String>>,
+    },
+    /// Converge the machine to the manifest
+    Apply {
+        #[arg(long, value_delimiter = ',')]
+        only: Option<Vec<String>>,
+        #[arg(long, value_delimiter = ',')]
+        skip: Option<Vec<String>>,
+        /// Show what would run, without running it
+        #[arg(long)]
+        dry_run: bool,
+        /// Do not ask for confirmation on cmd steps
+        #[arg(long)]
+        yes: bool,
+        /// Keep going after a failed step (default: stop)
+        #[arg(long)]
+        continue_on_error: bool,
+    },
+    /// Check prerequisites and environment health
+    Doctor,
+}
+
+fn main() -> ExitCode {
+    let cli = Cli::parse();
+    match run(cli) {
+        Ok(code) => code,
+        Err(e) => {
+            eprintln!("tatu: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run(cli: Cli) -> Result<ExitCode> {
+    match cli.command {
+        Command::Doctor => doctor(&cli.manifest),
+        Command::Plan { only, skip } => show(&cli.manifest, only.as_deref(), skip.as_deref()),
+        Command::Diff { only, skip } => show(&cli.manifest, only.as_deref(), skip.as_deref()),
+        Command::Apply {
+            only,
+            skip,
+            dry_run,
+            yes,
+            continue_on_error,
+        } => apply(
+            &cli.manifest,
+            only.as_deref(),
+            skip.as_deref(),
+            dry_run,
+            yes,
+            continue_on_error,
+        ),
+    }
+}
+
+fn load_manifest(path: &PathBuf) -> Result<Manifest> {
+    let m = Manifest::load(path).map_err(|e| anyhow::anyhow!("{e}"))?;
+    Ok(m)
+}
+
+fn show(path: &PathBuf, only: Option<&[String]>, skip: Option<&[String]>) -> Result<ExitCode> {
+    let m = load_manifest(path)?;
+    let planned = plan::resolve(&m, only, skip).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let mut rows = Vec::new();
+    let mut failures = Vec::new();
+    for p in &planned {
+        match p.provider.check() {
+            Ok(status) => rows.push(Row {
+                status: status.display(),
+                id: p.step.id.clone(),
+                group: p.step.group.clone(),
+                kind: p.provider.kind().to_string(),
+                action: p.provider.describe(),
+            }),
+            Err(e) => failures.push(StepFailure {
+                id: p.step.id.clone(),
+                kind: p.provider.kind(),
+                action: p.provider.describe(),
+                error: format!("{e:#}"),
+                hint: "check failed; run `tatu doctor`",
+            }),
+        }
+    }
+    print_rows(&rows);
+    if !failures.is_empty() {
+        print_failures(&failures);
+        return Ok(ExitCode::FAILURE);
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply(
+    path: &PathBuf,
+    only: Option<&[String]>,
+    skip: Option<&[String]>,
+    dry_run: bool,
+    yes: bool,
+    continue_on_error: bool,
+) -> Result<ExitCode> {
+    let m = load_manifest(path)?;
+    let planned = plan::resolve(&m, only, skip).map_err(|e| anyhow::anyhow!("{e}"))?;
+    let state_path = journal::default_path();
+    let mut jr = journal::Journal::load(&state_path);
+    println!(
+        "tatu apply — {} steps selected (state: {})",
+        planned.len(),
+        state_path.display()
+    );
+
+    let mut applied = 0;
+    let mut ok_skipped = 0;
+    let mut failures: Vec<StepFailure> = Vec::new();
+
+    'steps: for p in planned {
+        let (status, check_err) = match p.provider.check() {
+            Ok(s) => (Some(s), None),
+            Err(e) => (None, Some(e)),
+        };
+        let Some(status) = status else {
+            let e = check_err.expect("status and check_err are mutually exclusive");
+            println!("  FAIL     {} ({})", p.step.id, p.provider.kind());
+            failures.push(StepFailure {
+                id: p.step.id.clone(),
+                kind: p.provider.kind(),
+                action: p.provider.describe(),
+                error: format!("{e:#}"),
+                hint: "check failed; run `tatu doctor`",
+            });
+            if !continue_on_error {
+                break 'steps;
+            }
+            continue;
+        };
+
+        let hash = p.provider.journal_key();
+        let failed_before = hash.is_some() && jr.failed(&p.step.id);
+        if status.is_ok() && !failed_before {
+            println!("  ok       {} ({})", p.step.id, p.provider.kind());
+            ok_skipped += 1;
+            continue;
+        }
+
+        if dry_run {
+            println!(
+                "  would    {} ({}) — {}",
+                p.step.id,
+                p.provider.kind(),
+                p.provider.describe()
+            );
+            continue;
+        }
+
+        // cmd steps run arbitrary shell: confirm-first unless --yes.
+        if !p.provider.convergent() && !yes {
+            println!("  cmd step {}: $ {}", p.step.id, p.provider.describe());
+            print!("  run it? [y/N] ");
+            std::io::stdout().flush()?;
+            let mut line = String::new();
+            std::io::stdin().read_line(&mut line)?;
+            if !line.trim().eq_ignore_ascii_case("y") {
+                println!(
+                    "  skipped  {} (not confirmed; pass --yes to run unattended)",
+                    p.step.id
+                );
+                continue;
+            }
+        }
+
+        match p.provider.apply(&status) {
+            Ok(()) => {
+                if let Some(h) = hash {
+                    jr.record(&p.step.id, &h, true)?;
+                }
+                println!("  applied  {} ({})", p.step.id, p.provider.kind());
+                applied += 1;
+            }
+            Err(e) => {
+                if let Some(h) = hash {
+                    jr.record(&p.step.id, &h, false)?;
+                }
+                println!("  FAIL     {} ({})", p.step.id, p.provider.kind());
+                failures.push(StepFailure {
+                    id: p.step.id.clone(),
+                    kind: p.provider.kind(),
+                    action: p.provider.describe(),
+                    error: format!("{e:#}"),
+                    hint: "fix the cause, then re-run: convergent steps will be skipped",
+                });
+                if !continue_on_error {
+                    break 'steps;
+                }
+            }
+        }
+    }
+
+    println!(
+        "\napplied {applied}, already ok {ok_skipped}, failed {}",
+        failures.len()
+    );
+    if !failures.is_empty() {
+        print_failures(&failures);
+        return Ok(ExitCode::FAILURE);
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn doctor(manifest_path: &PathBuf) -> Result<ExitCode> {
+    println!("tatu doctor");
+    let mut problems = 0;
+    for bin in [
+        "brew", "git", "gh", "op", "claude", "cursor", "python3", "node", "uv",
+    ] {
+        let probe = format!("command -v {bin}");
+        let out = exec::run("sh", &["-c", &probe], Duration::from_secs(10))?;
+        if out.success() {
+            println!("  {:<8} ok", bin);
+        } else {
+            println!("  {:<8} MISSING — install it or add it to PATH", bin);
+            problems += 1;
+        }
+    }
+    match Manifest::load(manifest_path) {
+        Ok(m) => println!(
+            "  {:<8} ok (schema_version {}, {} steps)",
+            "manifest",
+            m.schema_version,
+            m.steps.len()
+        ),
+        Err(e) => {
+            println!("  {:<8} ERROR: {e}", "manifest");
+            problems += 1;
+        }
+    }
+    let home = std::env::var("HOME").unwrap_or_default();
+    let local_bin = format!("{home}/.local/bin");
+    let on_path = std::env::var("PATH")
+        .unwrap_or_default()
+        .split(':')
+        .any(|p| p == local_bin);
+    if on_path {
+        println!("  {:<8} ok", "PATH");
+    } else {
+        println!("  {:<8} MISSING — ~/.local/bin is not on PATH", "PATH");
+        problems += 1;
+    }
+    Ok(if problems == 0 {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}

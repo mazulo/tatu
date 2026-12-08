@@ -1,0 +1,39 @@
+schema_version = 1
+
+# --- brew -----------------------------------------------------------------
+
+[[step]]
+id = "tap-commure"
+group = "brew"
+provider = "brew_tap"
+name = "commure/packages"
+
+[[step]]
+id = "pkg-gh"
+group = "brew"
+after = ["tap-commure"]
+provider = "brew_pkg"
+name = "gh"
+upgrade = true
+
+[[step]]
+id = "pkg-git-delta"
+group = "brew"
+provider = "brew_pkg"
+name = "git-delta"
+upgrade = false
+
+[[step]]
+id = "cask-1password-cli"
+group = "brew"
+provider = "cask"
+name = "1password-cli"
+
+# --- demo (delete me) ------------------------------------------------------
+
+[[step]]
+id = "demo-hello"
+group = "demo"
+provider = "cmd"
+run = "echo tatu was here > /tmp/tatu-demo"
+check = "grep -q tatu /tmp/tatu-demo"
