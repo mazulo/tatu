@@ -1,0 +1,74 @@
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-macos:
+    name: build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            os: macos-latest
+          - target: x86_64-apple-darwin
+            os: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+      - name: build release binary
+        run: cargo build --release --target ${{ matrix.target }}
+      - name: package tarball
+        run: |
+          mkdir -p dist
+          cp target/${{ matrix.target }}/release/tatu dist/
+          cp README.md LICENSE* dist/ 2>/dev/null || true
+          tar -czf "tatu-${GITHUB_REF_NAME}-${{ matrix.target }}.tar.gz" -C dist .
+          shasum -a 256 "tatu-${GITHUB_REF_NAME}-${{ matrix.target }}.tar.gz" > "tatu-${GITHUB_REF_NAME}-${{ matrix.target }}.tar.gz.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tatu-${{ matrix.target }}
+          path: |
+            tatu-*.tar.gz
+            tatu-*.tar.gz.sha256
+
+  publish-crates:
+    name: cargo publish dry-run
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # verifies the crate publishes (everything except the upload);
+      # the real publish runs from a maintainer machine with a registry token
+      - name: cargo publish --dry-run
+        run: cargo publish --dry-run
+
+  release:
+    name: create github release
+    runs-on: ubuntu-latest
+    needs: [build-macos, publish-crates]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: create release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/tatu-*.tar.gz
+            dist/tatu-*.tar.gz.sha256
+          generate_release_notes: true
