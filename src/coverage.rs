@@ -476,12 +476,18 @@ fn surface_items(key: &str, inv: &Inventory, home: &Path) -> Vec<String> {
 
 /// Does any manifest step target this concrete item path?
 fn step_targets_item(manifest: &Manifest, item: &Path) -> bool {
+    let launchd_targets = |label: &str| {
+        let derived = format!("~/Library/LaunchAgents/{label}.plist");
+        expand_home(&derived) == item
+    };
     manifest.steps.iter().any(|st| match &st.provider {
         Provider::File { target, .. } | Provider::JsonMerge { target, .. } => {
             expand_home(target) == item
         }
         Provider::Dir { target, .. } => item.starts_with(expand_home(target)),
         Provider::GitRepo { path, .. } => item.starts_with(expand_home(path)),
+        // launchd derives its plist path from the label
+        Provider::Launchd { label, .. } => launchd_targets(label),
         _ => false,
     })
 }
