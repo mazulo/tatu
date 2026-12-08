@@ -151,6 +151,42 @@ impl Provider for BrewPkg {
         }
         Ok(())
     }
+
+    fn update(&self, dry_run: bool) -> Result<crate::provider::UpdateOutcome> {
+        use crate::provider::UpdateOutcome;
+        if !installed("--formula", &self.name)? {
+            // missing installs are apply's job, not update's
+            return Ok(UpdateOutcome::NotUpdatable);
+        }
+        if !self.upgrade {
+            return Ok(UpdateOutcome::Pinned(
+                "upgrade = false: version pinned by policy".to_string(),
+            ));
+        }
+        if !outdated(&self.name)? {
+            return Ok(UpdateOutcome::Latest(
+                "already at the newest version".to_string(),
+            ));
+        }
+        if dry_run {
+            return Ok(UpdateOutcome::Updated(format!(
+                "brew upgrade {}",
+                self.name
+            )));
+        }
+        let out = exec::run("brew", &["upgrade", &self.name], brew_timeout())?;
+        if !out.success() {
+            bail!(
+                "`brew upgrade {}` failed: {}",
+                self.name,
+                report::stderr_tail(&out.stderr, 400)
+            );
+        }
+        Ok(UpdateOutcome::Updated(format!(
+            "brew upgrade {}",
+            self.name
+        )))
+    }
 }
 
 #[derive(Debug)]

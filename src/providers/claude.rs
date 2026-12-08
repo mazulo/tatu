@@ -253,4 +253,29 @@ impl Provider for ClaudePlugin {
         }
         Ok(())
     }
+
+    fn update(&self, dry_run: bool) -> Result<crate::provider::UpdateOutcome> {
+        use crate::provider::UpdateOutcome;
+        // only update healthy installs: missing or broken plugins are
+        // apply's job (the CLI update cannot repair a missing payload)
+        if !matches!(self.check()?, CheckStatus::Ok) {
+            return Ok(UpdateOutcome::NotUpdatable);
+        }
+        let id = self.id();
+        if dry_run {
+            return Ok(UpdateOutcome::Updated(format!("claude plugin update {id}")));
+        }
+        let out = exec::run_bin(
+            &self.claude_bin,
+            &["plugin", "update", &id],
+            Duration::from_secs(600),
+        )?;
+        if !out.success() {
+            bail!(
+                "claude plugin update {id} failed: {}",
+                report::stderr_tail(&out.stderr, 400)
+            );
+        }
+        Ok(UpdateOutcome::Updated(format!("claude plugin update {id}")))
+    }
 }

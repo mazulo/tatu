@@ -72,6 +72,19 @@ enum Command {
         #[arg(long, requires = "report_issue", value_name = "OWNER/NAME")]
         issue_repo: Option<String>,
     },
+    /// Pull the latest upstream versions (brew upgrade per policy, claude
+    /// plugin update); never installs and never runs cmd steps
+    Update {
+        /// Only these groups (comma-separated)
+        #[arg(long, value_delimiter = ',')]
+        only: Option<Vec<String>>,
+        /// Skip these groups (comma-separated)
+        #[arg(long, value_delimiter = ',')]
+        skip: Option<Vec<String>>,
+        /// Show what would update, without updating
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Check prerequisites and environment health
     Doctor {
         /// Also audit the manifest against the catalog in docs/surfaces.md
@@ -116,6 +129,17 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
+        Command::Update {
+            only,
+            skip,
+            dry_run,
+        } => update_run(
+            &cli.manifest,
+            &cli.overlays,
+            only.as_deref(),
+            skip.as_deref(),
+            dry_run,
+        ),
         Command::Doctor {
             coverage,
             drift,
@@ -422,6 +446,101 @@ fn open_failure_issue(repo: &str, failures: &[StepFailure], report_path: &Path) 
         );
     }
     Ok(())
+}
+
+/// `tatu update`: pull latest upstream versions for steps that have a
+/// version concept. Missing installs are apply's job; cmd steps never
+/// update; brew honours the per-step upgrade policy.
+fn update_run(
+    path: &Path,
+    overlays: &[PathBuf],
+    only: Option<&[String]>,
+    skip: Option<&[String]>,
+    dry_run: bool,
+) -> Result<ExitCode> {
+    use tatu::provider::UpdateOutcome;
+    let (m, summary) = load_layers(path, overlays)?;
+    let base = manifest_base(path);
+    let planned = plan::resolve(&m, &base, only, skip).map_err(|e| anyhow::anyhow!("{e}"))?;
+    print_layers(&summary, planned.len());
+    println!(
+        "tatu update — {} steps selected (installs nothing, runs no cmd)",
+        planned.len()
+    );
+
+    let mut updated = 0;
+    let mut latest = 0;
+    let mut pinned = 0;
+    let mut without = 0;
+    let mut failures: Vec<StepFailure> = Vec::new();
+
+    for p in &planned {
+        let outcome = p.provider.update(dry_run);
+        match outcome {
+            Ok(UpdateOutcome::NotUpdatable) => {
+                without += 1;
+                println!("  none      {} ({})", p.step.id, p.provider.kind());
+            }
+            Ok(UpdateOutcome::Pinned(why)) => {
+                pinned += 1;
+                println!(
+                    "  pinned    {} ({}) — {}",
+                    p.step.id,
+                    p.provider.kind(),
+                    why
+                );
+            }
+            Ok(UpdateOutcome::Latest(why)) => {
+                latest += 1;
+                println!(
+                    "  latest    {} ({}) — {}",
+                    p.step.id,
+                    p.provider.kind(),
+                    why
+                );
+            }
+            Ok(UpdateOutcome::Updated(msg)) if dry_run => {
+                updated += 1;
+                println!(
+                    "  would     {} ({}) — {}",
+                    p.step.id,
+                    p.provider.kind(),
+                    msg
+                );
+            }
+            Ok(UpdateOutcome::Updated(msg)) => {
+                updated += 1;
+                println!(
+                    "  updated   {} ({}) — {}",
+                    p.step.id,
+                    p.provider.kind(),
+                    msg
+                );
+            }
+            Err(e) => {
+                println!("  FAIL      {} ({})", p.step.id, p.provider.kind());
+                failures.push(StepFailure {
+                    id: p.step.id.clone(),
+                    kind: p.provider.kind(),
+                    action: p.provider.describe(),
+                    error: format!("{e:#}"),
+                    hint: "update failed; the previous version stays installed",
+                });
+                break;
+            }
+        }
+    }
+
+    println!(
+        "\nupdated {updated}, latest {latest}, pinned {pinned}, {without} without a version concept"
+    );
+    if !failures.is_empty() {
+        print_failures(&failures);
+        let report_path = write_failure_report(&failures)?;
+        println!("  report: {}", report_path.display());
+        return Ok(ExitCode::FAILURE);
+    }
+    Ok(ExitCode::SUCCESS)
 }
 
 fn doctor(
