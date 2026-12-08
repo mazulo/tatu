@@ -63,9 +63,42 @@ impl Provider for BrewTap {
     }
 }
 
+/// Per-kind installed-name cache: ONE `brew list -1` subprocess serves every
+/// brew step in the run. Per-name `brew list <name>` enumerates every
+/// installed FILE (minutes for formulae like go/ffmpeg) — never use it to
+/// test presence.
 fn installed(kind: &str, name: &str) -> Result<bool> {
-    let out = exec::run("brew", &["list", kind, name], Duration::from_secs(120))?;
-    Ok(out.success())
+    use std::sync::OnceLock;
+    static FORMULAE: OnceLock<Result<Vec<String>>> = OnceLock::new();
+    static CASKS: OnceLock<Result<Vec<String>>> = OnceLock::new();
+    let names = match kind {
+        "--formula" => &FORMULAE,
+        "--cask" => &CASKS,
+        _ => unreachable!("kind must be --formula or --cask"),
+    };
+    names
+        .get_or_init(|| list_names(kind))
+        .as_ref()
+        .map(|v| {
+            // Tap-qualified names ("derailed/k9s/k9s") appear in `brew list
+            // -1` under their base name only.
+            let base = name.rsplit('/').next().unwrap_or(name);
+            v.iter().any(|n| n == name || n == base)
+        })
+        .map_err(|e| anyhow::anyhow!("{e:#}"))
+}
+
+fn list_names(kind: &str) -> Result<Vec<String>> {
+    let out = exec::run("brew", &["list", kind, "-1"], Duration::from_secs(120))?;
+    if !out.success() {
+        bail!("`brew list {} -1` failed: {}", kind, out.stderr.trim());
+    }
+    Ok(out
+        .stdout
+        .lines()
+        .map(|l| l.trim().to_string())
+        .filter(|l| !l.is_empty())
+        .collect())
 }
 
 fn outdated(name: &str) -> Result<bool> {
