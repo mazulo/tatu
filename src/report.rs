@@ -42,12 +42,11 @@ pub fn print_rows(rows: &[Row]) {
     let w_group = 5.max(rows.iter().map(|r| r.group.len()).max().unwrap_or(5));
     let w_kind = 8.max(rows.iter().map(|r| r.kind.len()).max().unwrap_or(8));
     println!(
-        "{}  {}  {}  {}  {}",
+        "{}  {}  {}  {}  ACTION",
         pad("STATUS", w_status),
         pad("ID", w_id),
         pad("GROUP", w_group),
-        pad("PROVIDER", w_kind),
-        "ACTION"
+        pad("PROVIDER", w_kind)
     );
     for r in rows {
         println!(

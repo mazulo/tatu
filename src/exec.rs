@@ -38,7 +38,7 @@ pub fn run(name: &str, args: &[&str], timeout: Duration) -> Result<RunOutput> {
 /// Run a specific binary path (already resolved). Providers that need an
 /// injectable binary for tests hold the path themselves and call this.
 pub fn run_bin(bin: &str, args: &[&str], timeout: Duration) -> Result<RunOutput> {
-    let mut child = Command::new(&bin)
+    let mut child = Command::new(bin)
         .args(args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
