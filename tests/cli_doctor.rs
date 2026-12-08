@@ -257,6 +257,66 @@ source = "files/mcp.json"
 }
 
 #[test]
+fn doctor_access_validates_real_checks_and_prints_checklist() {
+    let dir = tempfile::tempdir().unwrap();
+    // fakes: gh authenticated, op signed in
+    let gh = dir.path().join("gh");
+    std::fs::write(&gh, "#!/bin/sh\nexit 0\n").unwrap();
+    make_exec(&gh);
+    let op = dir.path().join("op");
+    std::fs::write(&op, "#!/bin/sh\nexit 0\n").unwrap();
+    make_exec(&op);
+    let out = tatu()
+        .arg("doctor")
+        .arg("--access")
+        .arg("--manifest")
+        .arg(dir.path().join("none.toml"))
+        .env("TATU_GH_BIN", &gh)
+        .env("TATU_OP_BIN", &op)
+        .output()
+        .unwrap();
+    let text = stdout(&out);
+    assert!(text.contains("access (identity and logins)"), "{text}");
+    assert!(
+        text.contains("gh         ok        authenticated"),
+        "{text}"
+    );
+    assert!(text.contains("op         ok        signed in"), "{text}");
+    // the manual checklist is explicit, never silent
+    assert!(text.contains("checklist"), "{text}");
+    assert!(text.contains("claude"), "{text}");
+    assert!(text.contains("cursor"), "{text}");
+}
+
+#[test]
+fn doctor_access_flags_failing_checks_as_problems() {
+    let dir = tempfile::tempdir().unwrap();
+    // fakes: gh fails auth, op fails session
+    let gh = dir.path().join("gh");
+    std::fs::write(&gh, "#!/bin/sh\necho 'not logged in' >&2\nexit 1\n").unwrap();
+    make_exec(&gh);
+    let op = dir.path().join("op");
+    std::fs::write(&op, "#!/bin/sh\necho 'no session' >&2\nexit 1\n").unwrap();
+    make_exec(&op);
+    let out = tatu()
+        .arg("doctor")
+        .arg("--access")
+        .arg("--manifest")
+        .arg(dir.path().join("none.toml"))
+        .env("TATU_GH_BIN", &gh)
+        .env("TATU_OP_BIN", &op)
+        .output()
+        .unwrap();
+    let text = stdout(&out);
+    assert!(
+        text.contains("gh         MISSING   run `gh auth login`"),
+        "{text}"
+    );
+    assert!(text.contains("op         MISSING"), "{text}");
+    assert!(!out.status.success());
+}
+
+#[test]
 fn doctor_secrets_clean_manifest_reports_zero_problems() {
     let dir = tempfile::tempdir().unwrap();
     let manifest = dir.path().join("tatu.toml");
