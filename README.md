@@ -65,7 +65,7 @@ what you don't mark doesn't exist.
 | Command | What it does |
 |---|---|
 | `tatu init` | Scans a real machine and builds the manifest. One checkbox list per category (rules, commands, skills, hooks, agents, launchd, crontab), searchable. Only what you mark becomes a step. `--all` skips prompts, `--force` overwrites, `--dump` prints the inventory as JSON. |
-| `tatu doctor` | Checks prerequisites and environment health before you invest time in a run. `--coverage` audits the manifest against the catalog in docs/surfaces.md: every covered surface must have a convergent step targeting it. |
+| `tatu doctor` | Checks prerequisites and environment health before you invest time in a run. `--coverage` audits the manifest against the catalog in docs/surfaces.md: every covered surface must have a convergent step targeting it (`[coverage] waive` marks deliberate gaps). `--drift` adds machine items no step targets. |
 | `tatu plan` | Reviews drift without touching anything. Shows ok / missing / drift with the exact JSON paths that differ. |
 | `tatu apply` | Converges the machine. Checks run before every step, and cmd steps ask for confirmation before running. `--only brew,claude` / `--skip mcp` pick groups; `--dry-run` shows what would run; `--force` skips the running-app guard. |
 | `--overlay FILE` | Composes layers by step id (replace, add, `remove`), so one shared base serves a whole team while personal deltas stay personal. |
