@@ -1,99 +1,124 @@
-# tatu
+<p align="center">
+  <img src="assets/logo.png" alt="Tatu" width="160" />
+</p>
 
-**Tatu** — Brazilian Portuguese for *armadillo*, the animal that carries its house on its back.
+<h1 align="center">Tatu</h1>
 
-A Rust CLI that makes every new machine home: idempotent, declarative setup
-replication for Claude Code / Cursor. Point it at a `tatu.toml` manifest and it
-converges the machine — brew taps/formulae/casks, agent plugin commands, MCP
-config merges, files, and anything else that can be typed as a provider.
+<p align="center">
+  <em>n. Brazilian Portuguese for <strong>armadillo</strong> — the animal that carries its house on its back.</em>
+</p>
 
-## Quick start
+<p align="center">
+  A Rust CLI that makes every new machine home.<br/>
+  Your whole agent setup — brew, plugins, MCP, skills, rules, hooks, watchdogs — from one declarative manifest.
+</p>
 
-```bash
-cargo install --path .
-tatu doctor                 # check brew, gh, op, claude, cursor, node, uv, PATH
-tatu plan                   # show drift without changing anything
-tatu apply                  # converge (cmd steps ask for confirmation)
-tatu apply --dry-run        # see exactly what would run
-tatu apply --only brew      # just one group
-tatu apply --yes            # unattended (skips cmd confirmation)
+<p align="center">
+  <a href="https://github.com/getathelas/tatu/actions/workflows/ci.yml"><img src="https://github.com/getathelas/tatu/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <img src="https://img.shields.io/badge/rust-1.96%2B-DEA584?logo=rust&logoColor=white" alt="Rust" />
+  <img src="https://img.shields.io/badge/tests-cargo--nextest-4479A1" alt="cargo-nextest" />
+  <img src="https://img.shields.io/badge/platform-macOS-111111?logo=apple&logoColor=white" alt="macOS" />
+</p>
+
+---
+
+Think of it as `brew bundle` **plus** the agent layer: `tatu` reads a
+`tatu.toml` manifest and converges a bare macOS machine into a fully armed
+Claude Code / Cursor workstation. If a network drop kills the run, you run
+it again — everything that already succeeded is detected and skipped. That
+property (idempotence by *checking*, not by remembering) is the whole point.
+
+```console
+$ tatu init --manifest tatu.toml
+inventory: 8 taps, 54 formulae, 7 casks, 9 marketplaces, 11 plugins, ...
+  (checkbox picker: type to filter, → select all, space to toggle)
+wrote tatu.toml (194 steps) + files/
+
+$ tatu plan --manifest tatu.toml
+layers: tatu.toml (194 steps) -> 194 steps
+ok       tap-commure                     brew      brew_tap
+ok       plugin-chisle                   claude    claude_plugin
+ok       mcp-cursor                      mcp       json_merge
+missing  launchd-com-cursor-cost-cache   launchd   launchd
+ok       cron-entries                    cron      cron: 3 managed entries
+
+$ tatu apply --manifest tatu.toml
+applied 12, already ok 182, failed 0
 ```
 
-Layers — compose a manifest from a shared base plus personal deltas:
+## The loop
 
-```bash
-tatu plan --manifest base.toml --overlay personal.toml
-tatu plan --manifest base.toml --overlay a.toml --overlay b.toml
-```
-
-Overlay steps REPLACE base steps by `id`; new ids append; `remove = [...]`
-drops base steps. The `layers:` line reports every layer's effect. This is
-how one shared base serves many machines — and how a personal manifest
-stays out of what other people apply.
-
-Manifest (`tatu.toml`):
-
-```toml
-schema_version = 1
-
-[[step]]
-id = "tap-commure"
-group = "brew"
-provider = "brew_tap"
-name = "commure/packages"
-
-[[step]]
-id = "pkg-gh"
-group = "brew"
-after = ["tap-commure"]
-provider = "brew_pkg"
-name = "gh"
-upgrade = true
-
-[[step]]
-id = "demo-hello"
-group = "demo"
-provider = "cmd"
-run = "echo tatu was here > /tmp/tatu-demo"
-check = "grep -q tatu /tmp/tatu-demo"
-```
-
-## Design rules
-
-- **Convergent checks first.** Every declarative provider implements a real
-  `check` (installed? tapped? drifted?), so re-running `apply` after a network
-  drop never redoes work that already succeeded.
-- **The journal is a cache, not the truth.** Only `cmd` steps use it. Their
-  input hash covers the run command, the check command *and the contents of
-  referenced files* — editing a script re-triggers its step. A recorded
-  failure always re-runs.
-- **`cmd` is second-class on purpose.** Arbitrary shell is an RCE vector when
-  the manifest comes from a repo: `plan` prints every command, `apply`
-  confirms each one unless `--yes`, and a future base layer will forbid `cmd`
-  entirely.
-- **Fail loud, fail narrow.** Apply stops at the first failure by default
-  (`--continue-on-error` opts in), reports the step, the error and a hint, and
-  exits non-zero.
-- **No secrets in state.** The journal records hashes and statuses only.
-
-## Environment
-
-| Variable | Purpose |
+| Command | What it does |
 |---|---|
-| `TATU_STATE_DIR` | Override state dir (default `~/.local/state/tatu`) |
-| `TATU_BREW_BIN` | Point brew providers at a fake binary (tests/CI fixtures) |
+| `tatu init` | Scans a real machine and **builds** the manifest: one checkbox list per category (rules, commands, skills, hooks, agents, launchd, crontab…), searchable. Only what you mark becomes a step. |
+| `tatu plan` | **Reviews** drift without touching anything — shows Ok / Missing / Drift with the exact JSON paths that differ. |
+| `tatu apply` | **Converges** the machine. Checks run before every step; `cmd` steps confirm before running. |
+| `--overlay FILE` | **Composes**: layers merge by step id (replace / add / `remove`), so one shared base serves a whole team while personal deltas stay personal. |
+
+## What it manages
+
+Brew taps, formulae and casks · Claude Code marketplaces and plugins (state
+read from JSON, payload verified on disk) · MCP servers in `mcp.json` and
+`~/.claude.json` (additive merge, never drops a dev's own servers) · rules
+and commands (files) · skills and agents (directories, tree-hash checked) ·
+hook scripts and registries · **crontab** (marked block, multiset compare —
+your personal cron lines are untouchable) · **launchd agents** (plist +
+label in one step, `bootout`+`bootstrap`, `$HOME` templating) · git
+checkouts · arbitrary commands (second-class, confirm-first).
+
+Every surface has a row in [`docs/surfaces.md`](docs/surfaces.md) — the
+canonical map of what a setup even *is* — and a fixture in the
+[coverage test](tests/coverage.rs) that fails CI if a surface loses support.
+
+## Boring in the right places
+
+- **Convergent checks, not a script.** Every provider answers "is the
+  desired state already present?" before doing anything. Re-runs cost
+  seconds, not reinstalls.
+- **The journal is a cache, not the truth.** Only `cmd` steps use it; their
+  input hash covers the command *and the files it references*, and a
+  recorded failure always re-runs.
+- **It guards the files it shares with live apps.** `json_merge` refuses to
+  run while Claude or Cursor is open (they rewrite those files on exit),
+  writes atomically, and leaves a `.tatu-bak`.
+- **Secrets are your call, loudly.** MCP sources ship with their env values
+  when you choose them; `plan` prints the exact paths that look like
+  plaintext secrets and tells you to keep the manifest repo private.
+- **CI is the showroom.** fmt + clippy `-D warnings` + nextest + cargo-deny
+  + cargo-machete on every PR, green in under a minute, plus the org's Wiz
+  scanners — this repo eats its own cooking.
+
+## Why a team should care
+
+Your routing rules, model floors and cost watchdogs are how spend moves to
+cost-effective models. If they take an afternoon to install, every new
+machine ships slow defaults. With tatu, "set up like the team" is two
+commands: clone the shared base manifest, `tatu apply`. New hires skip a
+day of yak-shaving; your team's stack ships as a *reviewed* file instead of
+a Slack thread.
+
+## Repo tour
+
+| Path | What |
+|---|---|
+| [`AGENTS.md`](AGENTS.md) | Design rules and architecture for coding agents working on tatu |
+| [`docs/surfaces.md`](docs/surfaces.md) | The canonical config-surface map with coverage status |
+| [`docs/spikes/`](docs/spikes/) | Verified research: plugin CLI on a fresh machine; why Cursor Remote Rules are not replicable |
+| [`docs/adr/`](docs/adr/) | Architecture decisions (e.g. own orchestrator vs adopting mise) |
+| [`example/`](example/) | A runnable manifest + an overlay demo |
+| [`tests/coverage.rs`](tests/coverage.rs) | The anti-blind-spot guard: one fixture item per surface |
+
+## Numbers
+
+194 steps generated from a real developer machine · full `plan` in 1.7s ·
+40 tests in ~0.5s · CI (test + audit lanes) under a minute ·
+`tatu init --dump` for golden-snapshot diffs.
 
 ## Status
 
-M0+M1: manifest schema (`schema_version` 1), `plan`/`diff`/`apply`/`doctor`,
-journal, and providers `brew_tap`/`brew_pkg`/`cask`/`cmd` (M0) plus
-`claude_marketplace`/`claude_plugin` (JSON-state checks, pre-login-safe apply),
-`json_merge` (value-drift checks, additive-only, guarded), `file`
-(managed-block), and `git_repo` (M1). See the roadmap in the project plan
-(M0 personal → M1 agent providers → M2 failure UX → M3 org layers). Design
-was adversarially reviewed before implementation; the blockers (secret
-contract, drift-aware checks, concurrency with running CLIs, cmd policy) are
-incorporated into the provider design above. Spikes:
-`docs/spikes/0001` (Claude plugin CLI on a fresh machine),
-`docs/spikes/0002` (Cursor Remote Rules are not replicable — use
-git_repo + symlinks instead).
+M0 skeleton → M1 agent providers → **interactive builder, layers, cron and
+launchd (done)** → next: `doctor --coverage`, P2 surfaces (`~/.config`,
+gitconfig, zshrc blocks), op:// secret references with runtime-resolving
+launchers. macOS-first; Linux where the providers allow.
+
+MIT.
