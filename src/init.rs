@@ -13,7 +13,7 @@ use crate::fsutil;
 use crate::journal::expand_home;
 use crate::providers::claude::ClaudePaths;
 use anyhow::{Context, Result, bail};
-use dialoguer::MultiSelect;
+use inquire::MultiSelect;
 use serde_json::Value;
 use std::collections::HashSet;
 use std::io::IsTerminal;
@@ -41,9 +41,14 @@ pub struct Inventory {
     pub claude_commands: Vec<(String, PathBuf)>,
     pub cursor_skills: Vec<(String, PathBuf)>,
     pub claude_skills: Vec<(String, PathBuf)>,
+    /// Hook scripts (real files): the automations a setup runs on.
+    pub cursor_hook_scripts: Vec<(String, PathBuf)>,
+    pub claude_hook_scripts: Vec<(String, PathBuf)>,
+    /// Hook registries: full ~/.cursor/hooks.json content and the "hooks"
+    /// subtree of ~/.claude/settings.json (None when absent/empty).
+    pub cursor_hooks_json: Option<Value>,
+    pub claude_settings_hooks: Option<Value>,
 }
-
-/// The user's checkbox selections, normalized for rendering.
 #[derive(Debug, Default)]
 pub struct Selection {
     pub taps: Vec<String>,
@@ -58,6 +63,10 @@ pub struct Selection {
     pub claude_commands: Vec<(String, PathBuf)>,
     pub cursor_skills: Vec<(String, PathBuf)>,
     pub claude_skills: Vec<(String, PathBuf)>,
+    pub cursor_hook_scripts: Vec<(String, PathBuf)>,
+    pub claude_hook_scripts: Vec<(String, PathBuf)>,
+    pub cursor_hooks_json: bool,
+    pub claude_settings_hooks: bool,
 }
 
 pub fn collect() -> Result<Inventory> {
@@ -120,6 +129,18 @@ pub fn collect() -> Result<Inventory> {
     let cursor_skills = skill_dirs(&expand_home("~/.cursor/skills"));
     let claude_skills = skill_dirs(&expand_home("~/.claude/skills"));
 
+    let cursor_hook_scripts = script_files(&expand_home("~/.cursor/hooks"));
+    let claude_hook_scripts = script_files(&expand_home("~/.claude/hooks"));
+    let cursor_hooks_json = read_json(&expand_home("~/.cursor/hooks.json"))
+        .ok()
+        .flatten()
+        .filter(|v| !v.is_null());
+    let claude_settings_hooks = read_json(&ClaudePaths::from_env().settings)
+        .ok()
+        .flatten()
+        .and_then(|s| s.get("hooks").cloned())
+        .filter(|h| !h.is_null());
+
     Ok(Inventory {
         taps,
         formulae,
@@ -133,6 +154,10 @@ pub fn collect() -> Result<Inventory> {
         claude_commands,
         cursor_skills,
         claude_skills,
+        cursor_hook_scripts,
+        claude_hook_scripts,
+        cursor_hooks_json,
+        claude_settings_hooks,
     })
 }
 
@@ -149,6 +174,25 @@ fn md_files(dir: &Path) -> Vec<(String, PathBuf)> {
             let name = entry.file_name().to_string_lossy().into_owned();
             if is_real_file && (name.ends_with(".mdc") || name.ends_with(".md")) {
                 out.push((name, p));
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
+/// Real files (any extension, no symlinks) in a directory — hook scripts.
+fn script_files(dir: &Path) -> Vec<(String, PathBuf)> {
+    let mut out = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let p = entry.path();
+            let is_real_file = p.is_file()
+                && std::fs::symlink_metadata(&p)
+                    .map(|m| !m.file_type().is_symlink())
+                    .unwrap_or(false);
+            if is_real_file {
+                out.push((entry.file_name().to_string_lossy().into_owned(), p));
             }
         }
     }
@@ -203,13 +247,24 @@ fn server_names(path: &Path) -> Vec<String> {
 }
 
 fn pick(prompt: &str, items: &[String], defaults: &[bool]) -> Result<Vec<usize>> {
-    let sel = MultiSelect::new()
-        .with_prompt(prompt)
-        .items(items)
-        .defaults(defaults)
-        .interact()
+    if items.is_empty() {
+        return Ok(Vec::new());
+    }
+    let prechecked: Vec<usize> = defaults
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| **d)
+        .map(|(i, _)| i)
+        .collect();
+    let sel = MultiSelect::new(prompt, items.to_vec())
+        .with_page_size(15)
+        .with_default(&prechecked)
+        .with_help_message(
+            "type to filter | space: toggle | -> select all | <- clear all | enter: confirm",
+        )
+        .raw_prompt()
         .context("multi-select failed (need a terminal; use --all to skip prompts)")?;
-    Ok(sel)
+    Ok(sel.into_iter().map(|o| o.index).collect())
 }
 
 pub fn run_init(manifest: &Path, force: bool, all: bool) -> Result<()> {
@@ -221,7 +276,7 @@ pub fn run_init(manifest: &Path, force: bool, all: bool) -> Result<()> {
     }
     let inv = collect()?;
     println!(
-        "inventory: {} taps, {} formulae, {} casks, {} marketplaces, {} plugins, {} claude mcp servers, {} cursor mcp servers, {} cursor rules, {} cursor commands, {} claude commands, {} cursor skills, {} claude skills",
+        "inventory: {} taps, {} formulae, {} casks, {} marketplaces, {} plugins, {} claude mcp servers, {} cursor mcp servers, {} cursor rules, {} cursor commands, {} claude commands, {} cursor skills, {} claude skills, {} cursor hook scripts, {} claude hook scripts, cursor hooks.json: {}, claude settings hooks: {}",
         inv.taps.len(),
         inv.formulae.len(),
         inv.casks.len(),
@@ -233,7 +288,19 @@ pub fn run_init(manifest: &Path, force: bool, all: bool) -> Result<()> {
         inv.cursor_commands.len(),
         inv.claude_commands.len(),
         inv.cursor_skills.len(),
-        inv.claude_skills.len()
+        inv.claude_skills.len(),
+        inv.cursor_hook_scripts.len(),
+        inv.claude_hook_scripts.len(),
+        if inv.cursor_hooks_json.is_some() {
+            "yes"
+        } else {
+            "no"
+        },
+        if inv.claude_settings_hooks.is_some() {
+            "yes"
+        } else {
+            "no"
+        }
     );
 
     let sel = if all {
@@ -250,6 +317,10 @@ pub fn run_init(manifest: &Path, force: bool, all: bool) -> Result<()> {
             claude_commands: inv.claude_commands.clone(),
             cursor_skills: inv.cursor_skills.clone(),
             claude_skills: inv.claude_skills.clone(),
+            cursor_hook_scripts: inv.cursor_hook_scripts.clone(),
+            claude_hook_scripts: inv.claude_hook_scripts.clone(),
+            cursor_hooks_json: inv.cursor_hooks_json.is_some(),
+            claude_settings_hooks: inv.claude_settings_hooks.is_some(),
         }
     } else if !std::io::stdin().is_terminal() {
         bail!("no terminal for the picker; run from an interactive shell or pass --all")
@@ -348,6 +419,42 @@ pub fn run_init(manifest: &Path, force: bool, all: bool) -> Result<()> {
                 &vec![true; inv.claude_skills.len()],
             )?,
         );
+        let cursor_hook_scripts = pick_paths(
+            &inv.cursor_hook_scripts,
+            &pick(
+                "cursor hook scripts (~/.cursor/hooks)",
+                &name_labels(&inv.cursor_hook_scripts),
+                &vec![true; inv.cursor_hook_scripts.len()],
+            )?,
+        );
+        let claude_hook_scripts = pick_paths(
+            &inv.claude_hook_scripts,
+            &pick(
+                "claude hook scripts (~/.claude/hooks)",
+                &name_labels(&inv.claude_hook_scripts),
+                &vec![true; inv.claude_hook_scripts.len()],
+            )?,
+        );
+        let cursor_hooks_json = if inv.cursor_hooks_json.is_some() {
+            !pick(
+                "include cursor hooks.json (hook registry)",
+                &["yes".to_string()],
+                &[true],
+            )?
+            .is_empty()
+        } else {
+            false
+        };
+        let claude_settings_hooks = if inv.claude_settings_hooks.is_some() {
+            !pick(
+                "include claude settings hooks (settings.json hooks section)",
+                &["yes".to_string()],
+                &[true],
+            )?
+            .is_empty()
+        } else {
+            false
+        };
         Selection {
             taps,
             formulae,
@@ -361,6 +468,10 @@ pub fn run_init(manifest: &Path, force: bool, all: bool) -> Result<()> {
             claude_commands,
             cursor_skills,
             claude_skills,
+            cursor_hook_scripts,
+            claude_hook_scripts,
+            cursor_hooks_json,
+            claude_settings_hooks,
         }
     };
 
@@ -436,6 +547,32 @@ fn copy_config_sources(files_dir: &Path, s: &Selection) -> Result<()> {
         for (name, src) in skills {
             crate::providers::dir::copy_tree(src, &dir.join(name))?;
         }
+    }
+    for (host, scripts) in [
+        ("cursor", &s.cursor_hook_scripts),
+        ("claude", &s.claude_hook_scripts),
+    ] {
+        let dir = files_dir.join(format!("{host}-hooks"));
+        for (name, src) in scripts {
+            std::fs::create_dir_all(&dir)?;
+            std::fs::copy(src, dir.join(name))
+                .with_context(|| format!("copy {} failed", src.display()))?;
+        }
+    }
+    if s.cursor_hooks_json {
+        let src = expand_home("~/.cursor/hooks.json");
+        let content = std::fs::read_to_string(&src)
+            .with_context(|| format!("copy {} failed", src.display()))?;
+        fsutil::atomic_write(&files_dir.join("cursor-hooks.json"), content.as_bytes())?;
+    }
+    if s.claude_settings_hooks {
+        let settings =
+            read_json(&ClaudePaths::from_env().settings)?.context("claude settings unreadable")?;
+        let subtree = serde_json::json!({ "hooks": settings.get("hooks") });
+        fsutil::atomic_write(
+            &files_dir.join("claude-settings-hooks.json"),
+            &serde_json::to_vec_pretty(&subtree)?,
+        )?;
     }
     Ok(())
 }
@@ -665,6 +802,38 @@ pub fn render(s: &Selection) -> String {
                     toml_str(&format!("~/.{host}/skills/{name}"))
                 ));
             }
+        }
+    }
+
+    if !s.cursor_hook_scripts.is_empty()
+        || !s.claude_hook_scripts.is_empty()
+        || s.cursor_hooks_json
+        || s.claude_settings_hooks
+    {
+        out.push_str("# --- hooks and automations ---\n\n");
+        for (host, scripts) in [
+            ("cursor", &s.cursor_hook_scripts),
+            ("claude", &s.claude_hook_scripts),
+        ] {
+            for (name, _) in scripts {
+                let id = unique(format!("hook-{host}-{}", slug(name)), &mut seen);
+                out.push_str(&format!(
+                    "[[step]]\nid = {}\ngroup = \"hooks\"\nprovider = \"file\"\nsource = {}\ntarget = {}\nmode = \"whole\"\nforce = true\n\n",
+                    toml_str(&id),
+                    toml_str(&format!("files/{host}-hooks/{name}")),
+                    toml_str(&format!("~/.{host}/hooks/{name}"))
+                ));
+            }
+        }
+        if s.cursor_hooks_json {
+            out.push_str(
+                "[[step]]\nid = \"hooks-cursor-json\"\ngroup = \"hooks\"\nprovider = \"json_merge\"\ntarget = \"~/.cursor/hooks.json\"\nsource = \"files/cursor-hooks.json\"\n\n",
+            );
+        }
+        if s.claude_settings_hooks {
+            out.push_str(
+                "[[step]]\nid = \"hooks-claude-settings\"\ngroup = \"hooks\"\nprovider = \"json_merge\"\ntarget = \"~/.claude/settings.json\"\nsource = \"files/claude-settings-hooks.json\"\n\n",
+            );
         }
     }
 
