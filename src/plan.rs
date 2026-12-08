@@ -30,8 +30,8 @@ pub fn resolve(
     let selected: Vec<&Step> = m
         .steps
         .iter()
-        .filter(|s| only.map_or(true, |g| g.iter().any(|x| x == &s.group)))
-        .filter(|s| skip.map_or(true, |g| !g.iter().any(|x| x == &s.group)))
+        .filter(|s| only.is_none_or(|g| g.iter().any(|x| x == &s.group)))
+        .filter(|s| skip.is_none_or(|g| !g.iter().any(|x| x == &s.group)))
         .collect();
     let ordered = topo_sort(&selected)?;
     Ok(ordered
