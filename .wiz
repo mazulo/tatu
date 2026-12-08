@@ -3,11 +3,11 @@
 # These files are the SOURCE of tatu's own secrets feature: they detect,
 # validate, redact and TEST secret-shaped values, so they contain
 # synthetic credential-like strings by design (op:// references, token
-# prefixes like "sk-"/"ghp_", placeholder values under keys named
-# token/secret). The "Commure: hardcoded password-like key in env/config
-# files" rule matches those code strings (a .rs file read as config). No
-# credential exists in any of these files — every real token shape in the
-# tests is built at runtime, never as a literal.
+# signature prefixes assembled at runtime, placeholder values under keys
+# named token/secret). The "Commure: hardcoded password-like key in
+# env/config files" rule matches those code strings (a .rs file read as
+# config). No credential exists in any of these files — every real token
+# shape in the tests is built at runtime, never as a literal.
 #
 # Scoped per-path: ALL only suppresses secret findings on the source and
 # test files of tatu's own secrets feature. main.rs carries the doctor
