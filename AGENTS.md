@@ -42,7 +42,10 @@ blocking job (fmt + clippy -D warnings + nextest, ubuntu, rust-cache,
 target < 10 min) and one parallel audit lane (cargo-deny + cargo-machete).
 CI tests use `TATU_BREW_BIN` to point brew providers at a fake shell
 script; never run the real `brew install` from tests. Toolchain is pinned
-in `rust-toolchain.toml` (stable, minimal profile).
+in `rust-toolchain.toml` (stable, minimal profile). Every tag `v*` builds
+macOS tarballs + sha256 checksums and gates `cargo publish --dry-run`
+(`.github/workflows/release.yml`); signing is deferred behind ADR 0002 —
+do not add a secret-bearing signing step without that decision.
 
 ## Architecture
 

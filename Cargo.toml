@@ -4,6 +4,11 @@ version = "0.1.0"
 edition = "2024"
 description = "Tatu — a Rust CLI that makes every new machine home. Idempotent, declarative setup replication for Claude Code / Cursor."
 license = "MIT"
+repository = "https://github.com/getathelas/tatu"
+homepage = "https://github.com/getathelas/tatu"
+readme = "README.md"
+keywords = ["cli", "setup", "dotfiles", "developer-tools"]
+categories = ["command-line-utilities", "development-tools"]
 
 [dependencies]
 anyhow = "1"
