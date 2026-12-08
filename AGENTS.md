@@ -26,6 +26,9 @@ cargo deny check                 # licenses + advisories (deny.toml)
 ./target/debug/tatu plan --manifest example/tatu.toml
 ./target/debug/tatu plan --manifest example/tatu.toml --overlay example/overlay-demo.toml
 ./target/debug/tatu doctor       # prerequisites probe
+./target/debug/tatu doctor --coverage --manifest example/tatu.toml
+                                 # + audit against docs/surfaces.md
+                                 # (exit 1 lists uncovered surfaces)
 ./target/debug/tatu apply --manifest example/tatu.toml --only demo --yes
 ```
 
@@ -63,8 +66,12 @@ src/
   fsutil.rs    atomic_write
   flags.rs      --force runtime flag (guards)
   report.rs     plan tables, structured failure output, stderr tail truncation
-    main.rs       clap CLI: plan / diff / apply / doctor / init (init has
-                  --all, --force, --dump for golden snapshots)
+  coverage.rs   the checked-in surface catalog (docs/surfaces.md, embedded):
+                covered = a convergent step targets the path; drives
+                doctor --coverage and tests/coverage.rs
+  main.rs       clap CLI: plan / diff / apply / doctor (with --coverage,
+                the catalog audit) / init (init has --all, --force, --dump
+                for golden snapshots)
 ```
 
 Data flow: `Manifest::load_layers` (base + overlays) → `plan::resolve` → for
@@ -73,6 +80,9 @@ each step, `provider.check` → if not ok (or journal says failed) →
 (`collect_from(home)` for the filesystem surfaces, `collect` adds brew,
 plugin registries and crontab) and renders a manifest plus `files/` sources.
 Skipped entries (symlinks, plugin-owned) are reported, never silent.
+`coverage.rs` holds the checked-in surface catalog (docs/surfaces.md,
+embedded at compile time) plus the per-key coverage specs (paths × convergent
+provider kinds); it drives `doctor --coverage` and the coverage test.
 
 ## Design invariants
 
@@ -113,7 +123,14 @@ Skipped entries (symlinks, plugin-owned) are reported, never silent.
     layer must match the base's `schema_version`. The merged manifest is
     validated as a whole. Personal/team splits ride on this mechanism.
 11. **No new heavyweight dependencies** without an ADR. Current posture: no
-   async runtime, no HTTP client, subprocess shelling only.
+    async runtime, no HTTP client, subprocess shelling only.
+12. **The catalog defines coverage.** docs/surfaces.md (every row keyed,
+    parsed by `src/coverage.rs`) is the only definition of covered. The
+    collector never defines covered: `doctor --coverage` counts a surface
+    only when a step with a convergent provider targets its path, and cmd
+    never counts. Covered rows must have a SurfaceSpec; filesystem rows
+    must also have a fixture item and a collector proof in
+    tests/coverage.rs.
 
 ## Adding a provider
 
