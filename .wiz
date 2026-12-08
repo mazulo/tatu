@@ -1,0 +1,17 @@
+# Wiz Code exception file — https://docs.wiz.io (Code, suppression via .wiz)
+#
+# src/providers/jsonmerge.rs is the SOURCE of tatu's secret-warning feature:
+# its caveats() implementation calls secrets::scan() and formats warnings
+# about plaintext secrets. The "Commure: hardcoded password-like key in
+# env/config files" rule matches those code strings (a .rs file read as
+# config). No credential exists in this file — snippet is redacted by Wiz
+# itself and the finding grants no privileges.
+#
+# Scoped per-path: ALL only suppresses secret findings on this one file.
+ignore:
+  secrets:
+    ALL:
+      src/providers/jsonmerge.rs:
+        reason: FALSE_POSITIVE
+      /src/providers/jsonmerge.rs:
+        reason: FALSE_POSITIVE
