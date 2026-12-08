@@ -109,7 +109,8 @@ provider kinds); it drives `doctor --coverage` and the coverage test.
    (deep-equal), never just key presence; apply never removes keys the dev
    added, writes atomically with a `.tatu-bak` backup, and refuses to run
    while Claude Code or Cursor is open (they rewrite these files on exit) —
-   `--force` overrides.
+   `--force` overrides. op:// references must land as references: the
+   post-check rolls the backup back if a reference comes out resolved.
 7. **`file` never silently overwrites dev-owned content.** Default mode
    writes only inside `# >>> tatu:<id> >>>` managed markers; `whole` mode
    requires `force = true` to replace a diverging target.
