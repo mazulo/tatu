@@ -134,6 +134,12 @@ impl FileProvider {
         if matches!(status, CheckStatus::Drift(_)) && !self.force {
             bail!("target differs from source; whole mode overwrites only with force=true");
         }
+        if self.target.exists() {
+            // Same one-shot backup contract as dir/json_merge.
+            let bak = PathBuf::from(format!("{}.tatu-bak", self.target.display()));
+            std::fs::copy(&self.target, &bak)
+                .with_context(|| format!("backup of {} failed", self.target.display()))?;
+        }
         let content = self.content()?;
         fsutil::atomic_write(&self.target, content.as_bytes())?;
         Ok(())
