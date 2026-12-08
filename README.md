@@ -55,6 +55,12 @@ tatu doctor                                # probes brew, gh, op, claude, cursor
 tatu plan --manifest example/tatu.toml     # read-only, runs against the example
 ```
 
+Or grab a prebuilt tarball from the
+[releases](https://github.com/getathelas/tatu/releases) page (macOS
+aarch64 and x86_64, sha256 checksums attached) and drop the binary on your
+PATH. A `cargo install tatu` from crates.io follows the first tagged
+release.
+
 Doctor tells you what's missing before anything runs. The example manifest
 is checked in, so plan is completely safe to try. After that, `tatu init`
 builds a manifest from your own machine: everything it lists is a checkbox,
@@ -143,7 +149,9 @@ a Slack thread.
 | [`AGENTS.md`](AGENTS.md) | Design rules and architecture for coding agents working on tatu |
 | [`docs/surfaces.md`](docs/surfaces.md) | The canonical config surface map with coverage status |
 | [`docs/spikes/`](docs/spikes/) | Verified research: plugin CLI on a fresh machine; why Cursor Remote Rules are not replicable |
-| [`docs/adr/`](docs/adr/) | Architecture decisions (own orchestrator vs adopting mise) |
+| [`docs/adr/`](docs/adr/) | Architecture decisions (own orchestrator vs adopting mise; distribution, signing and the registry gate) |
+| [`CODEOWNERS`](CODEOWNERS) | Everything routes to the maintainer until M3 adds a second one |
+| [Releases](https://github.com/getathelas/tatu/releases) | Prebuilt macOS tarballs with sha256 checksums on every tag |
 | [`example/`](example/) | A runnable manifest plus an overlay demo |
 | [`tests/coverage.rs`](tests/coverage.rs) | The anti blind spot guard: one fixture item per surface |
 
@@ -156,9 +164,11 @@ a Slack thread.
 ## Status
 
 M0 skeleton, then M1 agent providers, then the interactive builder, layers,
-cron and launchd, then the catalog audit (`doctor --coverage`): done. Next
-up are the P2 surfaces (`~/.config`, gitconfig, zshrc blocks) and op://
-secret references with runtime resolving launchers. macOS first, Linux
-where the providers allow.
+cron and launchd, then the catalog audit (`doctor --coverage`), the op://
+secret contract with `doctor --secrets`, P2 surfaces (scripts, agent
+skills, config dirs, git and shell files), `tatu update`, `tatu uninstall`
+and `doctor --access`: done. Remaining M3 items are org-shaped: the
+manifest signing gate (ADR 0002), shared vault, the beta with five devs
+and a second maintainer. macOS first, Linux where the providers allow.
 
 MIT.
