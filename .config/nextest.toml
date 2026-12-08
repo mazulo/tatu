@@ -1,0 +1,8 @@
+# cargo-nextest profiles: https://nexte.st/book/profiles.html
+
+# The profile CI runs. Retries absorb flakes (env-dependent guard tests);
+# failure output is shown immediately at the end, terse by default.
+[profile.ci]
+retries = 1
+failure-output = "immediate-final"
+status-level = "pass"
