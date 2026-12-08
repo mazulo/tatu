@@ -3,8 +3,10 @@
 //! init's collector — defines what covered means: a surface is covered only
 //! when a step with a convergent provider targets its path.
 
+use crate::init::{Inventory, collect_from};
 use crate::journal::expand_home;
 use crate::manifest::{FileMode, Manifest, Provider, Step};
+use std::path::{Path, PathBuf};
 
 /// The catalog, embedded at compile time so an installed binary reports
 /// against the exact catalog it was built from.
@@ -53,6 +55,10 @@ pub enum CoverageError {
     BadStatus { key: String, status: String },
     #[error("covered surface {key} has no SurfaceSpec in SPECS")]
     NoSpec { key: String },
+    #[error("coverage waive of unknown catalog key {0:?}")]
+    UnknownWaiver(String),
+    #[error("collector failed: {0}")]
+    Collect(String),
 }
 
 /// Parse the catalog tables out of a surfaces markdown document. Rows are
@@ -330,14 +336,34 @@ fn same_path(target: &str, spec_target: &str) -> bool {
 pub struct CoverageRow {
     pub entry: CatalogEntry,
     pub covered: bool,
+    /// Waived via `[coverage] waive` in the manifest: not covered on
+    /// purpose, so not a problem.
+    pub waived: bool,
     pub covering: Vec<String>,
 }
 
 /// Coverage report: a surface is covered when EVERY spec target has at
 /// least one convergent step on it (specs with no targets need one step of
-/// the right kind). `covering` lists the union of the step ids.
+/// the right kind). `covering` lists the union of the step ids. A waived
+/// surface that no step covers is reported as waived, not missing;
+/// waiving an unknown key is an error.
 pub fn report(manifest: &Manifest) -> Result<Vec<CoverageRow>, CoverageError> {
     let entries = catalog()?;
+    let covered_keys: std::collections::HashSet<&str> = entries
+        .iter()
+        .filter(|e| e.status == Status::Covered)
+        .map(|e| e.key.as_str())
+        .collect();
+    let waives: Vec<String> = manifest
+        .coverage
+        .as_ref()
+        .map(|c| c.waive.clone())
+        .unwrap_or_default();
+    for w in &waives {
+        if !covered_keys.contains(w.as_str()) {
+            return Err(CoverageError::UnknownWaiver(w.clone()));
+        }
+    }
     let mut out = Vec::new();
     for entry in entries {
         if entry.status != Status::Covered {
@@ -374,11 +400,88 @@ pub fn report(manifest: &Manifest) -> Result<Vec<CoverageRow>, CoverageError> {
             covering.dedup();
             all
         };
+        let waived = !covered && waives.iter().any(|w| w == &entry.key);
         out.push(CoverageRow {
             entry,
             covered,
+            waived,
             covering,
         });
     }
     Ok(out)
+}
+
+/// Machine items on covered filesystem surfaces that no manifest step
+/// targets — informational: extra machine content is not an error. Items
+/// come back `~`-rooted, relative to `home`.
+pub fn drift(
+    manifest: &Manifest,
+    home: &Path,
+) -> Result<Vec<(String, Vec<String>)>, CoverageError> {
+    let inv = collect_from(home).map_err(|e| CoverageError::Collect(format!("{e:#}")))?;
+    let mut out = Vec::new();
+    for entry in catalog()? {
+        if entry.status != Status::Covered {
+            continue;
+        }
+        let Some(s) = spec(&entry.key) else {
+            return Err(CoverageError::NoSpec {
+                key: entry.key.clone(),
+            });
+        };
+        if !s.filesystem {
+            continue;
+        }
+        let uncovered: Vec<String> = surface_items(&entry.key, &inv, home)
+            .into_iter()
+            .filter(|i| !step_targets_item(manifest, &expand_home(i)))
+            .collect();
+        if !uncovered.is_empty() {
+            out.push((entry.key, uncovered));
+        }
+    }
+    Ok(out)
+}
+
+/// The per-item paths one surface holds on this machine, `~`-rooted.
+/// File-level surfaces (hooks.json, mcp.json, settings.json) are handled
+/// by report(), not per-item drift.
+fn surface_items(key: &str, inv: &Inventory, home: &Path) -> Vec<String> {
+    let rel = |p: &Path| {
+        let r = p.strip_prefix(home).unwrap_or(p);
+        format!("~/{}", r.display())
+    };
+    let pairs =
+        |v: &[(String, PathBuf)]| -> Vec<String> { v.iter().map(|(_, p)| rel(p)).collect() };
+    match key {
+        "cursor.rules" => pairs(&inv.cursor_rules),
+        "cursor.commands" => pairs(&inv.cursor_commands),
+        "cursor.skills" => pairs(&inv.cursor_skills),
+        "cursor.hook-scripts" => pairs(&inv.cursor_hook_scripts),
+        "claude.commands" => pairs(&inv.claude_commands),
+        "claude.skills" => pairs(&inv.claude_skills),
+        "claude.hook-scripts" => pairs(&inv.claude_hook_scripts),
+        "claude.agents" => pairs(&inv.claude_agents),
+        "claude.md" => {
+            let mut items = pairs(&inv.claude_instructions);
+            if inv.claude_md {
+                items.push("~/.claude/CLAUDE.md".to_string());
+            }
+            items
+        }
+        "claude.launchd" => pairs(&inv.launchd_agents),
+        _ => Vec::new(),
+    }
+}
+
+/// Does any manifest step target this concrete item path?
+fn step_targets_item(manifest: &Manifest, item: &Path) -> bool {
+    manifest.steps.iter().any(|st| match &st.provider {
+        Provider::File { target, .. } | Provider::JsonMerge { target, .. } => {
+            expand_home(target) == item
+        }
+        Provider::Dir { target, .. } => item.starts_with(expand_home(target)),
+        Provider::GitRepo { path, .. } => item.starts_with(expand_home(path)),
+        _ => false,
+    })
 }

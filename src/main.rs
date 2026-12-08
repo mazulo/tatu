@@ -71,6 +71,12 @@ enum Command {
         /// Also audit the manifest against the catalog in docs/surfaces.md
         #[arg(long)]
         coverage: bool,
+        /// With --coverage: also list machine items no step targets
+        #[arg(long, requires = "coverage")]
+        drift: bool,
+        /// Home dir to scan for --drift (default $HOME)
+        #[arg(long, value_name = "DIR")]
+        home: Option<PathBuf>,
     },
     /// Scan this machine and interactively compose a manifest
     /// (checkbox per category; --all skips prompts)
@@ -100,7 +106,11 @@ fn main() -> ExitCode {
 
 fn run(cli: Cli) -> Result<ExitCode> {
     match cli.command {
-        Command::Doctor { coverage } => doctor(&cli.manifest, &cli.overlays, coverage),
+        Command::Doctor {
+            coverage,
+            drift,
+            home,
+        } => doctor(&cli.manifest, &cli.overlays, coverage, drift, home),
         Command::Init { force, all, dump } => {
             init::run_init(&cli.manifest, force, all, dump)?;
             Ok(ExitCode::SUCCESS)
@@ -329,7 +339,13 @@ fn apply(
     Ok(ExitCode::SUCCESS)
 }
 
-fn doctor(manifest_path: &Path, overlays: &[PathBuf], coverage: bool) -> Result<ExitCode> {
+fn doctor(
+    manifest_path: &Path,
+    overlays: &[PathBuf],
+    coverage: bool,
+    drift: bool,
+    home: Option<PathBuf>,
+) -> Result<ExitCode> {
     println!("tatu doctor");
     let mut problems = 0;
     for bin in [
@@ -356,8 +372,8 @@ fn doctor(manifest_path: &Path, overlays: &[PathBuf], coverage: bool) -> Result<
             problems += 1;
         }
     }
-    let home = std::env::var("HOME").unwrap_or_default();
-    let local_bin = format!("{home}/.local/bin");
+    let home_env = std::env::var("HOME").unwrap_or_default();
+    let local_bin = format!("{home_env}/.local/bin");
     let on_path = std::env::var("PATH")
         .unwrap_or_default()
         .split(':')
@@ -381,6 +397,11 @@ fn doctor(manifest_path: &Path, overlays: &[PathBuf], coverage: bool) -> Result<
                             row.entry.key,
                             row.covering.join(", ")
                         );
+                    } else if row.waived {
+                        println!(
+                            "    {:<26} waived   (manifest [coverage] waive)",
+                            row.entry.key
+                        );
                     } else {
                         println!("    {:<26} MISSING  {}", row.entry.key, row.entry.surface);
                         missing += 1;
@@ -388,6 +409,29 @@ fn doctor(manifest_path: &Path, overlays: &[PathBuf], coverage: bool) -> Result<
                 }
                 println!("    {} covered, {missing} missing", rows.len() - missing);
                 problems += missing;
+                if drift {
+                    let scan_home = home.unwrap_or_else(|| {
+                        PathBuf::from(std::env::var("HOME").unwrap_or_default())
+                    });
+                    match tatu::coverage::drift(&m, &scan_home) {
+                        Ok(rows) if rows.is_empty() => {
+                            println!("    drift: no machine items without a step");
+                        }
+                        Ok(rows) => {
+                            println!("    drift: machine items no step targets");
+                            for (key, items) in &rows {
+                                println!("      {key}:");
+                                for i in items {
+                                    println!("        {i}");
+                                }
+                            }
+                        }
+                        Err(e) => {
+                            println!("    ERROR scanning home: {e}");
+                            problems += 1;
+                        }
+                    }
+                }
             }
             Err(e) => {
                 println!("    ERROR loading manifest layers: {e:#}");
