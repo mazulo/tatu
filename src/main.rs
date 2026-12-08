@@ -85,6 +85,24 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Remove what the manifest ships from this machine. Ownership is
+    /// derived from live state (managed markers, content match), never
+    /// from the journal; diverged files are kept, not deleted.
+    /// Without --yes this only prints what would be removed.
+    Uninstall {
+        /// Only these groups (comma-separated)
+        #[arg(long, value_delimiter = ',')]
+        only: Option<Vec<String>>,
+        /// Skip these groups (comma-separated)
+        #[arg(long, value_delimiter = ',')]
+        skip: Option<Vec<String>>,
+        /// Actually remove (default: plan only)
+        #[arg(long)]
+        yes: bool,
+        /// Also uninstall brew formulae/casks and untap (off by default)
+        #[arg(long)]
+        packages: bool,
+    },
     /// Check prerequisites and environment health
     Doctor {
         /// Also audit the manifest against the catalog in docs/surfaces.md
@@ -139,6 +157,19 @@ fn run(cli: Cli) -> Result<ExitCode> {
             only.as_deref(),
             skip.as_deref(),
             dry_run,
+        ),
+        Command::Uninstall {
+            only,
+            skip,
+            yes,
+            packages,
+        } => uninstall_run(
+            &cli.manifest,
+            &cli.overlays,
+            only.as_deref(),
+            skip.as_deref(),
+            yes,
+            packages,
         ),
         Command::Doctor {
             coverage,
@@ -534,6 +565,85 @@ fn update_run(
     println!(
         "\nupdated {updated}, latest {latest}, pinned {pinned}, {without} without a version concept"
     );
+    if !failures.is_empty() {
+        print_failures(&failures);
+        let report_path = write_failure_report(&failures)?;
+        println!("  report: {}", report_path.display());
+        return Ok(ExitCode::FAILURE);
+    }
+    Ok(ExitCode::SUCCESS)
+}
+
+/// `tatu uninstall`: remove what the manifest ships. Ownership is derived
+/// from live state — managed markers, exact content match — never from the
+/// journal. Diverged files are kept with a reason; brew stays installed
+/// unless --packages. Without --yes this is a plan pass: nothing changes.
+fn uninstall_run(
+    path: &Path,
+    overlays: &[PathBuf],
+    only: Option<&[String]>,
+    skip: Option<&[String]>,
+    yes: bool,
+    packages: bool,
+) -> Result<ExitCode> {
+    use tatu::provider::{RemoveOptions, RemoveOutcome};
+    let (m, summary) = load_layers(path, overlays)?;
+    let base = manifest_base(path);
+    let planned = plan::resolve(&m, &base, only, skip).map_err(|e| anyhow::anyhow!("{e}"))?;
+    print_layers(&summary, planned.len());
+    let opts = RemoveOptions {
+        execute: yes,
+        packages,
+    };
+    println!(
+        "tatu uninstall — {} steps selected ({})",
+        planned.len(),
+        if yes {
+            "executing"
+        } else {
+            "plan only; pass --yes to remove"
+        }
+    );
+
+    let mut removed = 0;
+    let mut missing = 0;
+    let mut left = 0;
+    let mut failures: Vec<StepFailure> = Vec::new();
+
+    for p in &planned {
+        match p.provider.remove(&opts) {
+            Ok(RemoveOutcome::Removed(what)) => {
+                removed += 1;
+                println!(
+                    "  {}  {} ({}) — {what}",
+                    if yes { "removed  " } else { "would    " },
+                    p.step.id,
+                    p.provider.kind()
+                );
+            }
+            Ok(RemoveOutcome::Missing(why)) => {
+                missing += 1;
+                println!("  none     {} ({}) — {why}", p.step.id, p.provider.kind());
+            }
+            Ok(RemoveOutcome::Left(why)) => {
+                left += 1;
+                println!("  kept     {} ({}) — {why}", p.step.id, p.provider.kind());
+            }
+            Err(e) => {
+                println!("  FAIL     {} ({})", p.step.id, p.provider.kind());
+                failures.push(StepFailure {
+                    id: p.step.id.clone(),
+                    kind: p.provider.kind(),
+                    action: p.provider.describe(),
+                    error: format!("{e:#}"),
+                    hint: "uninstall failed mid-way; re-run after fixing",
+                });
+                break;
+            }
+        }
+    }
+
+    println!("\n{removed} removable, {missing} nothing on the machine, {left} deliberately kept");
     if !failures.is_empty() {
         print_failures(&failures);
         let report_path = write_failure_report(&failures)?;

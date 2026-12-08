@@ -61,6 +61,34 @@ impl Provider for BrewTap {
         }
         Ok(())
     }
+
+    fn remove(
+        &self,
+        opts: &crate::provider::RemoveOptions,
+    ) -> Result<crate::provider::RemoveOutcome> {
+        use crate::provider::RemoveOutcome;
+        if !opts.packages {
+            return Ok(RemoveOutcome::Left(
+                "tap left in place (pass --packages to untap)".to_string(),
+            ));
+        }
+        if !list_taps()?.iter().any(|t| t == &self.name) {
+            return Ok(RemoveOutcome::Missing("not tapped".into()));
+        }
+        let plan = format!("brew untap {}", self.name);
+        if !opts.execute {
+            return Ok(RemoveOutcome::Removed(plan));
+        }
+        let out = exec::run("brew", &["untap", &self.name], brew_timeout())?;
+        if !out.success() {
+            bail!(
+                "`brew untap {}` failed: {}",
+                self.name,
+                report::stderr_tail(&out.stderr, 400)
+            );
+        }
+        Ok(RemoveOutcome::Removed(plan))
+    }
 }
 
 /// Per-kind installed-name cache: ONE `brew list -1` subprocess serves every
@@ -187,13 +215,40 @@ impl Provider for BrewPkg {
             self.name
         )))
     }
+
+    fn remove(
+        &self,
+        opts: &crate::provider::RemoveOptions,
+    ) -> Result<crate::provider::RemoveOutcome> {
+        use crate::provider::RemoveOutcome;
+        if !opts.packages {
+            return Ok(RemoveOutcome::Left(
+                "formula left installed (pass --packages to uninstall brew)".to_string(),
+            ));
+        }
+        if !installed("--formula", &self.name)? {
+            return Ok(RemoveOutcome::Missing("not installed".into()));
+        }
+        let plan = format!("brew uninstall {}", self.name);
+        if !opts.execute {
+            return Ok(RemoveOutcome::Removed(plan));
+        }
+        let out = exec::run("brew", &["uninstall", &self.name], brew_timeout())?;
+        if !out.success() {
+            bail!(
+                "`brew uninstall {}` failed: {}",
+                self.name,
+                report::stderr_tail(&out.stderr, 400)
+            );
+        }
+        Ok(RemoveOutcome::Removed(plan))
+    }
 }
 
 #[derive(Debug)]
 pub struct Cask {
     pub name: String,
 }
-
 impl Provider for Cask {
     fn kind(&self) -> &'static str {
         "cask"
@@ -221,5 +276,33 @@ impl Provider for Cask {
             );
         }
         Ok(())
+    }
+
+    fn remove(
+        &self,
+        opts: &crate::provider::RemoveOptions,
+    ) -> Result<crate::provider::RemoveOutcome> {
+        use crate::provider::RemoveOutcome;
+        if !opts.packages {
+            return Ok(RemoveOutcome::Left(
+                "cask left installed (pass --packages to uninstall brew)".to_string(),
+            ));
+        }
+        if !installed("--cask", &self.name)? {
+            return Ok(RemoveOutcome::Missing("not installed".into()));
+        }
+        let plan = format!("brew uninstall --cask {}", self.name);
+        if !opts.execute {
+            return Ok(RemoveOutcome::Removed(plan));
+        }
+        let out = exec::run("brew", &["uninstall", "--cask", &self.name], brew_timeout())?;
+        if !out.success() {
+            bail!(
+                "`brew uninstall --cask {}` failed: {}",
+                self.name,
+                report::stderr_tail(&out.stderr, 400)
+            );
+        }
+        Ok(RemoveOutcome::Removed(plan))
     }
 }
