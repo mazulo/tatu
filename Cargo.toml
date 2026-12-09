@@ -10,6 +10,13 @@ readme = "README.md"
 keywords = ["cli", "setup", "dotfiles", "developer-tools"]
 categories = ["command-line-utilities", "development-tools"]
 
+# cargo-binstall: fetch the prebuilt GitHub Release tarball instead of
+# compiling from source. release.yml ships tatu-v<version>-<target>.tar.gz
+# with the binary at the tarball root.
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/{ name }-v{ version }-{ target }.tar.gz"
+bin-dir = "{ bin }{ binary-ext }"
+
 [dependencies]
 anyhow = "1"
 thiserror = "2"
