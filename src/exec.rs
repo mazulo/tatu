@@ -69,7 +69,10 @@ pub fn run_bin_input(
         && let Some(mut stdin) = child.stdin.take()
     {
         use std::io::Write;
-        stdin.write_all(text.as_bytes())?;
+        // The child may exit without reading stdin (auth failure, early
+        // rejection). A broken pipe here must not mask the child's real
+        // exit code and stderr below.
+        let _ = stdin.write_all(text.as_bytes());
     }
     match child
         .wait_timeout(timeout)
