@@ -14,7 +14,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/getathelas/tatu/actions/workflows/ci.yml"><img src="https://github.com/getathelas/tatu/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
+  <a href="https://github.com/mazulo/tatu/actions/workflows/ci.yml"><img src="https://github.com/mazulo/tatu/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <img src="https://img.shields.io/badge/rust-1.96%2B-DEA584?logo=rust&logoColor=white" alt="Rust" />
   <img src="https://img.shields.io/badge/tests-cargo--nextest-4479A1" alt="cargo-nextest" />
   <img src="https://img.shields.io/badge/platform-macOS-111111?logo=apple&logoColor=white" alt="macOS" />
@@ -49,14 +49,14 @@ applied 12, already ok 182, failed 0
 ## Try it
 
 ```bash
-git clone git@github.com:getathelas/tatu.git && cd tatu
+git clone git@github.com:mazulo/tatu.git && cd tatu
 cargo install --path .
 tatu doctor                                # probes brew, gh, op, claude, cursor, PATH
 tatu plan --manifest example/tatu.toml     # read-only, runs against the example
 ```
 
 Or grab a prebuilt tarball from the
-[releases](https://github.com/getathelas/tatu/releases) page (macOS
+[releases](https://github.com/mazulo/tatu/releases) page (macOS
 aarch64 and x86_64, sha256 checksums attached) and drop the binary on your
 PATH. A `cargo install tatu` from crates.io follows the first tagged
 release.
@@ -76,6 +76,7 @@ what you don't mark doesn't exist.
 | `tatu apply` | Converges the machine. Checks run before every step, and cmd steps ask for confirmation before running. `--only brew,claude` / `--skip mcp` pick groups; `--dry-run` shows what would run; `--force` skips the running-app guard. |
 | `tatu update` | Pulls the latest upstream versions: `brew upgrade` for formulae with `upgrade = true` (pinned steps stay pinned), `claude plugin update` for healthy installs. Installs nothing, runs no cmd steps. |
 | `tatu uninstall` | Removes what the manifest ships — but only what tatu still owns: managed blocks, verbatim files, matching trees. Diverged files are kept with a reason, brew stays installed unless `--packages`. Without `--yes` it only prints what would go. |
+| `tatu submit` | Ships your manifest to the curator as a **secret gist** via `gh` and prints the link to hand over. The shipped copy is validated and redacted (tokens, emails, op:// refs are masked — the exact masked lines are shown before sending); `files/` payloads never leave your machine; cmd steps are flagged; overlay layers are rejected. Run `tatu doctor --access` first if `gh` is not logged in. |
 | `--overlay FILE` | Composes layers by step id (replace, add, `remove`), so one shared base serves a whole team while personal deltas stay personal. |
 
 A personal overlay is just a small file on top of the base:
@@ -151,7 +152,7 @@ a Slack thread.
 | [`docs/spikes/`](docs/spikes/) | Verified research: plugin CLI on a fresh machine; why Cursor Remote Rules are not replicable |
 | [`docs/adr/`](docs/adr/) | Architecture decisions (own orchestrator vs adopting mise; distribution, signing and the registry gate) |
 | [`CODEOWNERS`](CODEOWNERS) | Everything routes to the maintainer until M3 adds a second one |
-| [Releases](https://github.com/getathelas/tatu/releases) | Prebuilt macOS tarballs with sha256 checksums on every tag |
+| [Releases](https://github.com/mazulo/tatu/releases) | Prebuilt macOS tarballs with sha256 checksums on every tag |
 | [`example/`](example/) | A runnable manifest plus an overlay demo |
 | [`tests/coverage.rs`](tests/coverage.rs) | The anti blind spot guard: one fixture item per surface |
 
