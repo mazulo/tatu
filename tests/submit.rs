@@ -150,3 +150,272 @@ fn submit_ships_manifest_as_secret_gist_and_prints_link() {
     assert!(lines.first().map(|l| l == "api").unwrap_or(false));
     assert!(lines.iter().any(|l| l == "gist"));
 }
+
+#[test]
+fn submit_masks_secrets_before_shipping() {
+    let dir = TempDir::new().unwrap();
+    let manifest = dir.path().join("tatu.toml");
+    // Signature built at runtime: secret scanners must not see a
+    // contiguous token prefix in this source file.
+    let sig = String::from("g") + "hp_";
+    let token = format!("{sig}{}", "1".repeat(40));
+    let body = format!("# comment carrying a fake token: {token}\n{MANIFEST}");
+    std::fs::write(&manifest, body).unwrap();
+
+    let gh = write_fake_gh(dir.path());
+    let calls = dir.path().join("calls.txt");
+    let stdin_capture = dir.path().join("stdin.txt");
+    let out = Command::new(tatu_bin())
+        .args(["submit", "--manifest", manifest.to_str().unwrap(), "--yes"])
+        .env("TATU_GH_BIN", &gh)
+        .env("FAKE_GH_CALLS", &calls)
+        .env("FAKE_GH_STDIN", &stdin_capture)
+        .output()
+        .unwrap();
+
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("MASKED"), "masking must be visible");
+    let gist = std::fs::read_to_string(&stdin_capture).unwrap();
+    assert!(
+        !gist.contains(&token),
+        "raw token must never leave the machine"
+    );
+}
+
+#[test]
+fn submit_redacts_the_note_in_the_gist_description() {
+    let dir = TempDir::new().unwrap();
+    let manifest = dir.path().join("tatu.toml");
+    std::fs::write(&manifest, MANIFEST).unwrap();
+    let sig = String::from("g") + "hp_";
+    let token = format!("{sig}{}", "1".repeat(40));
+    let note = format!("ping {token}");
+
+    let gh = write_fake_gh(dir.path());
+    let calls = dir.path().join("calls.txt");
+    let stdin_capture = dir.path().join("stdin.txt");
+    let out = Command::new(tatu_bin())
+        .args([
+            "submit",
+            "--manifest",
+            manifest.to_str().unwrap(),
+            "--note",
+            &note,
+            "--yes",
+        ])
+        .env("TATU_GH_BIN", &gh)
+        .env("FAKE_GH_CALLS", &calls)
+        .env("FAKE_GH_STDIN", &stdin_capture)
+        .output()
+        .unwrap();
+
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let calls = std::fs::read_to_string(&calls).unwrap();
+    let desc_line = calls
+        .lines()
+        .find(|l| l.starts_with("tatu manifest"))
+        .expect("description argv must be recorded");
+    assert!(
+        !desc_line.contains(&token),
+        "note token must be masked in the gist description"
+    );
+}
+
+#[test]
+fn submit_flags_cmd_steps_in_the_summary() {
+    let dir = TempDir::new().unwrap();
+    let manifest = dir.path().join("tatu.toml");
+    let body = format!(
+        "{MANIFEST}\n[[step]]\nid = \"demo-cmd\"\ngroup = \"demo\"\nprovider = \"cmd\"\nrun = \"echo hi\"\ncheck = \"true\"\n"
+    );
+    std::fs::write(&manifest, body).unwrap();
+
+    let gh = write_fake_gh(dir.path());
+    let calls = dir.path().join("calls.txt");
+    let stdin_capture = dir.path().join("stdin.txt");
+    let out = Command::new(tatu_bin())
+        .args(["submit", "--manifest", manifest.to_str().unwrap(), "--yes"])
+        .env("TATU_GH_BIN", &gh)
+        .env("FAKE_GH_CALLS", &calls)
+        .env("FAKE_GH_STDIN", &stdin_capture)
+        .output()
+        .unwrap();
+
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("cmd steps") && stdout.contains("demo-cmd"),
+        "cmd step ids must be listed: {stdout}"
+    );
+}
+
+#[test]
+fn submit_shows_masked_ssh_git_url_before_shipping() {
+    // git@github.com is email-shaped: the redacted copy ships with the
+    // url masked, and the user must SEE that line before it goes.
+    let dir = TempDir::new().unwrap();
+    let manifest = dir.path().join("tatu.toml");
+    let body = format!(
+        "{MANIFEST}\n[[step]]\nid = \"repo-tatu\"\ngroup = \"repos\"\nprovider = \"git_repo\"\nurl = \"git@github.com:mazulo/tatu.git\"\npath = \"~/dev/tatu\"\n"
+    );
+    std::fs::write(&manifest, body).unwrap();
+
+    let gh = write_fake_gh(dir.path());
+    let calls = dir.path().join("calls.txt");
+    let stdin_capture = dir.path().join("stdin.txt");
+    let out = Command::new(tatu_bin())
+        .args(["submit", "--manifest", manifest.to_str().unwrap(), "--yes"])
+        .env("TATU_GH_BIN", &gh)
+        .env("FAKE_GH_CALLS", &calls)
+        .env("FAKE_GH_STDIN", &stdin_capture)
+        .output()
+        .unwrap();
+
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("MASKED"),
+        "the masked git url must be listed before shipping: {stdout}"
+    );
+    let gist = std::fs::read_to_string(&stdin_capture).unwrap();
+    assert!(
+        !gist.contains("git@github.com"),
+        "the ssh url must ship masked"
+    );
+}
+
+#[test]
+fn submit_aborts_when_redaction_changes_step_ids() {
+    // An email-shaped step id gets masked → ids differ → hard abort,
+    // nothing leaves the machine.
+    let dir = TempDir::new().unwrap();
+    let manifest = dir.path().join("tatu.toml");
+    let body = format!(
+        "{MANIFEST}\n[[step]]\nid = \"dev@example.com\"\ngroup = \"brew\"\nprovider = \"brew_pkg\"\nname = \"jq\"\n"
+    );
+    std::fs::write(&manifest, body).unwrap();
+
+    let gh = write_fake_gh(dir.path());
+    let calls = dir.path().join("calls.txt");
+    let stdin_capture = dir.path().join("stdin.txt");
+    let out = Command::new(tatu_bin())
+        .args(["submit", "--manifest", manifest.to_str().unwrap(), "--yes"])
+        .env("TATU_GH_BIN", &gh)
+        .env("FAKE_GH_CALLS", &calls)
+        .env("FAKE_GH_STDIN", &stdin_capture)
+        .output()
+        .unwrap();
+
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("redaction changed the manifest steps"),
+        "stderr: {stderr}"
+    );
+    assert!(
+        !calls.exists(),
+        "gh must not be called when refusing to ship"
+    );
+}
+
+#[test]
+fn submit_fails_loud_on_invalid_manifest_without_calling_gh() {
+    let dir = TempDir::new().unwrap();
+    let manifest = dir.path().join("tatu.toml");
+    std::fs::write(&manifest, "schema_version = 999\n").unwrap();
+
+    let gh = write_fake_gh(dir.path());
+    let calls = dir.path().join("calls.txt");
+    let out = Command::new(tatu_bin())
+        .args(["submit", "--manifest", manifest.to_str().unwrap(), "--yes"])
+        .env("TATU_GH_BIN", &gh)
+        .env("FAKE_GH_CALLS", &calls)
+        .output()
+        .unwrap();
+
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("invalid manifest"), "stderr: {stderr}");
+    assert!(
+        !calls.exists(),
+        "gh must not be called when the manifest is invalid"
+    );
+}
+
+#[test]
+fn submit_reports_gh_failure_with_stderr_tail() {
+    let fx = Fixture::new();
+    let out = fx.run_env(
+        &[
+            "submit",
+            "--manifest",
+            fx.manifest.to_str().unwrap(),
+            "--yes",
+        ],
+        &[("FAKE_GH_FAIL", "1")],
+    );
+
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("gh gist create failed"), "stderr: {stderr}");
+    assert!(stderr.contains("quota exceeded"), "stderr: {stderr}");
+}
+
+#[test]
+fn submit_rejects_overlay_layers() {
+    let fx = Fixture::new();
+    let overlay = fx.dir.path().join("overlay.toml");
+    std::fs::write(&overlay, "schema_version = 1\n").unwrap();
+    let out = fx.run(&[
+        "submit",
+        "--manifest",
+        fx.manifest.to_str().unwrap(),
+        "--overlay",
+        overlay.to_str().unwrap(),
+        "--yes",
+    ]);
+
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("overlay layers are not supported"),
+        "stderr: {stderr}"
+    );
+    assert!(
+        !fx.dir.path().join("calls.txt").exists(),
+        "gh must not be called"
+    );
+}
+
+#[test]
+fn submit_without_yes_fails_cleanly_when_not_a_tty() {
+    // nextest pipes stdin: the inquire prompt errors instead of hanging;
+    // the user gets the --yes hint and nothing is sent.
+    let fx = Fixture::new();
+    let out = fx.run(&["submit", "--manifest", fx.manifest.to_str().unwrap()]);
+
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("confirmation failed"), "stderr: {stderr}");
+    assert!(
+        !fx.dir.path().join("calls.txt").exists(),
+        "nothing may be sent before confirmation"
+    );
+}
