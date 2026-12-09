@@ -16,3 +16,4 @@ pub mod provider;
 pub mod providers;
 pub mod report;
 pub mod secrets;
+pub mod submit;
