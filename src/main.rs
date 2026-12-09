@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
 use tatu::report::{Row, StepFailure, print_failures, print_rows};
-use tatu::{exec, init, journal, manifest::Manifest, plan};
+use tatu::{exec, init, journal, manifest::Manifest, plan, submit};
 
 /// Tatu — the animal that carries its house on its back.
 ///
@@ -136,6 +136,18 @@ enum Command {
         #[arg(long)]
         dump: bool,
     },
+    /// Ship the manifest to the curator as a secret gist via the gh CLI.
+    /// Manifest-only: files/ payloads never leave this machine; masked
+    /// lines are shown before sending; cmd steps are flagged. Prints the
+    /// gist URL to hand to the curator.
+    Submit {
+        /// Short note appended to the gist description
+        #[arg(long, value_name = "TEXT")]
+        note: Option<String>,
+        /// Skip the confirmation prompt
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 fn main() -> ExitCode {
@@ -192,6 +204,10 @@ fn run(cli: Cli) -> Result<ExitCode> {
         ),
         Command::Init { force, all, dump } => {
             init::run_init(&cli.manifest, force, all, dump)?;
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Submit { note, yes } => {
+            submit::run_submit(&cli.manifest, &cli.overlays, note.as_deref(), yes)?;
             Ok(ExitCode::SUCCESS)
         }
         Command::Plan { only, skip } => show(

@@ -35,6 +35,10 @@ cargo deny check                 # licenses + advisories (deny.toml)
 ./target/debug/tatu update --manifest example/tatu.toml   # brew upgrade per
                                                           # policy + plugin
                                                           # updates
+./target/debug/tatu submit --manifest example/tatu.toml --yes
+                                 # ships the manifest to the curator as a
+                                 # secret gist via gh; masked lines shown
+                                 # before send; manifest-only; prints the URL
 ```
 
 CI (`.github/workflows/ci.yml`) runs on every PR and push to main: one
@@ -77,7 +81,10 @@ src/
   coverage.rs   the checked-in surface catalog (docs/surfaces.md, embedded):
                 covered = a convergent step targets the path; drives
                 doctor --coverage and tests/coverage.rs
-  main.rs       clap CLI: plan / diff / apply / update / doctor (with
+  submit.rs     submit — one-shot manifest send as a secret gist via gh
+                (validate → redact → show masked lines → confirm →
+                gh gist create); manifest-only, files/ never ship
+  main.rs       clap CLI: plan / diff / apply / update / submit / doctor (with
                 --coverage, --secrets, the catalog audit) / init (init has
                 --all, --force, --dump for golden snapshots)
 ```
@@ -145,6 +152,10 @@ provider kinds); it drives `doctor --coverage` and the coverage test.
     match); diverged files are kept with a reason. The journal never
     decides ownership. brew removal is opt-in (`--packages`); without
     `--yes` uninstall is a plan pass.
+14. **`submit` is an egress surface.** The shipped copy is redacted and
+    the masked lines are shown before the user confirms; the shipped text
+    must re-parse as the same manifest (same step ids) or the send aborts.
+    `files/` payloads never ship. `cmd` steps are flagged, never trusted.
 
 ## Adding a provider
 
