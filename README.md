@@ -46,23 +46,47 @@ $ tatu apply --manifest tatu.toml
 applied 12, already ok 182, failed 0
 ```
 
-## Try it
+## Install
+
+**Fastest — prebuilt binary** (macOS aarch64 and x86_64):
+
+```bash
+cargo binstall tatu
+```
+
+[cargo-binstall](https://github.com/cargo-bins/cargo-binstall) fetches the
+tarball from [releases](https://github.com/mazulo/tatu/releases) instead of
+compiling: a 3-second install instead of a build. Get the tool once with
+`brew install cargo-binstall` (or `cargo install cargo-binstall`), then the
+same command updates tatu on every future version.
+
+**From crates.io (compiles from source):**
+
+```bash
+cargo install tatu --locked
+```
+
+**Prebuilt tarball, no cargo involved:** download from
+[releases](https://github.com/mazulo/tatu/releases), verify with the
+attached `.sha256` (`shasum -a 256 -c tatu-v*-<target>.tar.gz.sha256`),
+untar and put `tatu` on your PATH.
+
+**From source:**
 
 ```bash
 git clone git@github.com:mazulo/tatu.git && cd tatu
 cargo install --path .
-tatu doctor                                # probes brew, gh, op, claude, cursor, PATH
-tatu plan --manifest example/tatu.toml     # read-only, runs against the example
 ```
 
-Or grab a prebuilt tarball from the
-[releases](https://github.com/mazulo/tatu/releases) page (macOS
-aarch64 and x86_64, sha256 checksums attached) and drop the binary on your
-PATH. A `cargo install tatu` from crates.io follows the first tagged
-release.
+**First run:**
+
+```bash
+tatu doctor                                # probes brew, gh, op, claude, cursor, PATH
+tatu plan --manifest example/tatu.toml    # read-only, runs against the example
+```
 
 Doctor tells you what's missing before anything runs. The example manifest
-is checked in, so plan is completely safe to try. After that, `tatu init`
+is checked in, so `plan` is completely safe to try. After that, `tatu init`
 builds a manifest from your own machine: everything it lists is a checkbox,
 what you don't mark doesn't exist.
 
@@ -96,6 +120,50 @@ upgrade = false
 ```bash
 tatu apply --manifest base.toml --overlay mine.toml
 ```
+
+## CLI reference
+
+Every command takes `--manifest <FILE>` (default: `tatu.toml`) and the
+repeatable `--overlay <FILE>` — layers merge by step id: the same id
+replaces the accumulated step, new ids append, `remove = [...]` drops base
+steps. Where listed, `--only a,b` / `--skip a,b` filter by group.
+
+```text
+tatu plan    [--only ..] [--skip ..]
+tatu diff    [--only ..] [--skip ..]
+tatu apply   [--only ..] [--skip ..] [--dry-run] [--yes]
+             [--continue-on-error] [--force]
+             [--report-issue [--issue-repo OWNER/NAME]]
+tatu update  [--only ..] [--skip ..] [--dry-run]
+tatu uninstall [--only ..] [--skip ..] [--yes] [--packages]
+tatu doctor  [--coverage [--drift] [--home DIR]] [--secrets] [--access]
+tatu init    [--all] [--force] [--dump]
+tatu submit  [--note TEXT] [--yes]
+```
+
+What the non-obvious flags do:
+
+| Flag | Command | Meaning |
+|---|---|---|
+| `--dry-run` | apply, update | Show what would run, change nothing |
+| `--yes` | apply | Stop asking before each `cmd` step |
+| `--yes` | uninstall | Actually remove (default: print what would go) |
+| `--yes` | submit | Skip the pre-send confirmation |
+| `--continue-on-error` | apply | Keep going after a failure (default: stop at the first) |
+| `--force` | apply | Skip the running-app guard on `json_merge` (Claude/Cursor open) |
+| `--report-issue` | apply | Open a GitHub issue with the redacted failure report, via `gh` |
+| `--packages` | uninstall | Also uninstall brew formulae/casks and untap (off by default) |
+| `--coverage` | doctor | Audit the manifest against the [surface catalog](docs/surfaces.md) |
+| `--drift` | doctor | With `--coverage`: list machine items no step targets |
+| `--secrets` | doctor | Validate op:// references with `op read`; list plaintext secrets |
+| `--access` | doctor | Check gh/op/git/ssh for real; print the manual checklist |
+| `--all` | init | Non-interactive: take everything found |
+| `--force` | init | Overwrite an existing manifest |
+| `--dump` | init | Print the machine inventory as JSON and exit |
+| `--note` | submit | Short note appended to the gist description |
+
+`--yes` means something different per command, on purpose — read it as
+"no more questions" for that command's gate, not one shared switch.
 
 ## What it manages
 
@@ -159,7 +227,7 @@ a Slack thread.
 ## Numbers
 
 194 steps generated from a real developer machine. Full `plan` in 1.7s.
-40 tests in about half a second. CI, test and audit lanes, under a minute.
+81 tests in about three seconds. CI, test and audit lanes, under a minute.
 `tatu init --dump` for golden snapshot diffs.
 
 ## Status
