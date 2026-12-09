@@ -85,17 +85,26 @@ pub fn stderr_tail(s: &str, max_chars: usize) -> String {
 /// external send, so it lives here for every caller to reuse. No regex
 /// crate (invariant 11): fixed-shape scanners instead.
 pub fn redact(s: &str) -> String {
-    let chars: Vec<char> = s.chars().collect();
+    // Linear: `match_at` takes a &str slice; rebuilding a String from the
+    // remaining chars at every position was O(n^2) — a ~260 KB manifest
+    // took over 6 minutes in debug builds.
     let mut out = String::with_capacity(s.len());
-    let mut i = 0;
-    while i < chars.len() {
-        let rest: String = chars[i..].iter().collect();
-        if let Some((len, replacement)) = match_at(&rest) {
+    let mut i = 0; // byte offset, always on a char boundary
+    while i < s.len() {
+        // `i` only ever advances by whole-char byte lengths, so the
+        // slice below is always boundary-aligned and non-empty.
+        let rest = &s[i..];
+        if let Some((chars_consumed, replacement)) = match_at(rest) {
             out.push_str(&replacement);
-            i += len;
+            i += rest
+                .chars()
+                .take(chars_consumed)
+                .map(char::len_utf8)
+                .sum::<usize>();
         } else {
-            out.push(chars[i]);
-            i += 1;
+            let c = rest.chars().next().unwrap();
+            out.push(c);
+            i += c.len_utf8();
         }
     }
     out
