@@ -39,6 +39,10 @@ cargo deny check                 # licenses + advisories (deny.toml)
                                  # ships the manifest to the curator as a
                                  # secret gist via gh; masked lines shown
                                  # before send; manifest-only; prints the URL
+./target/debug/tatu submit --manifest tatu.toml --repo agent-setup --yes
+                                 # repo channel: private GitHub repo with
+                                 # manifest + files/ (secret gate on files/,
+                                 # confirmation, create-or-update)
 ```
 
 CI (`.github/workflows/ci.yml`) runs on every PR and push to main: one
@@ -152,10 +156,13 @@ provider kinds); it drives `doctor --coverage` and the coverage test.
     match); diverged files are kept with a reason. The journal never
     decides ownership. brew removal is opt-in (`--packages`); without
     `--yes` uninstall is a plan pass.
-14. **`submit` is an egress surface.** The shipped copy is redacted and
+14. **`submit` is an egress surface.** The gist copy is redacted and
     the masked lines are shown before the user confirms; the shipped text
     must re-parse as the same manifest (same step ids) or the send aborts.
-    `files/` payloads never ship. `cmd` steps are flagged, never trusted.
+    `files/` payloads never ship through the gist. The `--repo` channel
+    ships `files/` inside a private repo, but only behind a secret-shape
+    scan of every file (findings are shown and block `--yes` outright)
+    and an explicit confirmation. `cmd` steps are flagged, never trusted.
 
 ## Adding a provider
 
