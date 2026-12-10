@@ -18,7 +18,7 @@ fn make_executable(p: &Path) {
 }
 
 /// Fake `gh`: records argv one arg per line, answers `api user`, captures
-/// gist stdin, and can be told to fail the gist call.
+/// gist stdin, handles `repo create`, and can be told to fail gist calls.
 fn write_fake_gh(dir: &Path) -> PathBuf {
     let script = dir.join("gh");
     std::fs::write(
@@ -27,6 +27,10 @@ fn write_fake_gh(dir: &Path) -> PathBuf {
             "#!/bin/sh\n",
             "printf '%s\\n' \"$@\" >> \"$FAKE_GH_CALLS\"\n",
             "if [ \"$1\" = api ]; then echo testuser; exit 0; fi\n",
+            "if [ \"$FAKE_GH_REPO_EXISTS\" = 1 ] && [ \"$1\" = repo ]; then\n",
+            "  echo \"GraphQL: Name already exists\" >&2; exit 1\n",
+            "fi\n",
+            "if [ \"$1\" = repo ]; then echo \"https://github.com/testuser/$3\"; exit 0; fi\n",
             "if [ \"$FAKE_GH_FAIL\" = 1 ] && [ \"$1\" = gist ]; then\n",
             "  echo \"boom: quota exceeded\" >&2; exit 1\n",
             "fi\n",
@@ -34,6 +38,22 @@ fn write_fake_gh(dir: &Path) -> PathBuf {
             "  cat > \"$FAKE_GH_STDIN\"; echo https://gist.github.com/abc123; exit 0\n",
             "fi\n",
             "exit 1\n",
+        ),
+    )
+    .unwrap();
+    make_executable(&script);
+    script
+}
+
+/// Fake `git`: records argv one arg per line, always succeeds.
+fn write_fake_git(dir: &Path) -> PathBuf {
+    let script = dir.join("git");
+    std::fs::write(
+        &script,
+        concat!(
+            "#!/bin/sh\n",
+            "printf '%s\\n' \"$@\" >> \"$FAKE_GIT_CALLS\"\n",
+            "exit 0\n",
         ),
     )
     .unwrap();
@@ -418,4 +438,216 @@ fn submit_without_yes_fails_cleanly_when_not_a_tty() {
         !fx.dir.path().join("calls.txt").exists(),
         "nothing may be sent before confirmation"
     );
+}
+
+/// Manifest with a file-backed step + a files/ tree, for the repo channel.
+struct RepoFixture {
+    dir: TempDir,
+    manifest: PathBuf,
+}
+
+impl RepoFixture {
+    fn new() -> Self {
+        let dir = TempDir::new().unwrap();
+        let manifest = dir.path().join("tatu.toml");
+        std::fs::create_dir_all(dir.path().join("files").join("rules")).unwrap();
+        std::fs::write(
+            &manifest,
+            concat!(
+                "schema_version = 1\n\n",
+                "[[step]]\n",
+                "id = \"pkg-gh\"\n",
+                "group = \"brew\"\n",
+                "provider = \"brew_pkg\"\n",
+                "name = \"gh\"\n\n",
+                "[[step]]\n",
+                "id = \"rule-x\"\n",
+                "group = \"files\"\n",
+                "provider = \"file\"\n",
+                "source = \"files/rules/x.mdc\"\n",
+                "target = \"~/.cursor/rules/x.mdc\"\n",
+                "mode = \"whole\"\n",
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("files/rules/x.mdc"),
+            "rule content, nothing secret\n",
+        )
+        .unwrap();
+        RepoFixture { dir, manifest }
+    }
+
+    fn run(&self, extra: &[&str], envs: &[(&str, &str)]) -> std::process::Output {
+        let gh = write_fake_gh(self.dir.path());
+        let git = write_fake_git(self.dir.path());
+        let gh_calls = self.dir.path().join("gh-calls.txt");
+        let git_calls = self.dir.path().join("git-calls.txt");
+        let stdin_capture = self.dir.path().join("stdin.txt");
+        let mut cmd = Command::new(tatu_bin());
+        cmd.env("TATU_GH_BIN", &gh)
+            .env("TATU_GIT_BIN", &git)
+            .env("FAKE_GH_CALLS", &gh_calls)
+            .env("FAKE_GIT_CALLS", &git_calls)
+            .env("FAKE_GH_STDIN", &stdin_capture);
+        for (k, v) in envs {
+            cmd.env(k, v);
+        }
+        for arg in extra {
+            cmd.arg(arg);
+        }
+        cmd.output().unwrap()
+    }
+}
+
+fn lines_of(path: &Path) -> Vec<String> {
+    std::fs::read_to_string(path)
+        .unwrap()
+        .lines()
+        .map(str::to_string)
+        .collect()
+}
+
+#[test]
+fn submit_repo_ships_manifest_and_files_to_a_private_repo() {
+    let fx = RepoFixture::new();
+    let out = fx.run(
+        &[
+            "submit",
+            "--manifest",
+            fx.manifest.to_str().unwrap(),
+            "--repo",
+            "test-setup",
+            "--yes",
+        ],
+        &[],
+    );
+
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(stdout.contains("https://github.com/testuser/test-setup"));
+
+    let gh = lines_of(&fx.dir.path().join("gh-calls.txt"));
+    let create_idx = gh
+        .iter()
+        .position(|l| l == "create")
+        .expect("gh repo create must be called");
+    assert_eq!(gh[create_idx - 1], "repo");
+    assert!(gh.contains(&"--private".to_string()));
+
+    let git = lines_of(&fx.dir.path().join("git-calls.txt"));
+    assert!(git.contains(&"init".to_string()));
+    assert!(git.contains(&"add".to_string()));
+    assert!(git.contains(&"push".to_string()));
+    let remote_idx = git
+        .iter()
+        .position(|l| l == "origin")
+        .expect("remote add must name origin");
+    assert_eq!(
+        git[remote_idx + 1],
+        "git@github.com:testuser/test-setup.git"
+    );
+}
+
+#[test]
+fn submit_repo_blocks_maskable_files_shipped_with_yes() {
+    // files/ carrying a token must not silently ship with --yes: the
+    // user has to review. Runtime-built signature, never a literal.
+    let fx = RepoFixture::new();
+    let sig = String::from("g") + "hp_";
+    let token = format!("{sig}{}", "1".repeat(40));
+    std::fs::write(
+        fx.dir.path().join("files/rules/x.mdc"),
+        format!("rule content\nsecret: {token}\n"),
+    )
+    .unwrap();
+
+    let out = fx.run(
+        &[
+            "submit",
+            "--manifest",
+            fx.manifest.to_str().unwrap(),
+            "--repo",
+            "test-setup",
+            "--yes",
+        ],
+        &[],
+    );
+
+    assert!(!out.status.success());
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(stderr.contains("re-run without --yes"), "stderr: {stderr}");
+    assert!(
+        !fx.dir.path().join("gh-calls.txt").exists(),
+        "gh must not be called when maskable content is refused"
+    );
+}
+
+#[test]
+fn submit_repo_updates_an_existing_repo() {
+    let fx = RepoFixture::new();
+    let out = fx.run(
+        &[
+            "submit",
+            "--manifest",
+            fx.manifest.to_str().unwrap(),
+            "--repo",
+            "test-setup",
+            "--yes",
+        ],
+        &[("FAKE_GH_REPO_EXISTS", "1")],
+    );
+
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("already exists"),
+        "existing repo should be handled as an update: {stdout}"
+    );
+    let git = lines_of(&fx.dir.path().join("git-calls.txt"));
+    assert!(
+        git.contains(&"push".to_string()),
+        "an existing repo must still get the push"
+    );
+}
+
+#[test]
+fn submit_gist_warns_when_steps_reference_files() {
+    let fx = RepoFixture::new();
+    let gh = write_fake_gh(fx.dir.path());
+    let calls = fx.dir.path().join("calls.txt");
+    let stdin_capture = fx.dir.path().join("stdin.txt");
+    let out = Command::new(tatu_bin())
+        .args([
+            "submit",
+            "--manifest",
+            fx.manifest.to_str().unwrap(),
+            "--yes",
+        ])
+        .env("TATU_GH_BIN", &gh)
+        .env("FAKE_GH_CALLS", &calls)
+        .env("FAKE_GH_STDIN", &stdin_capture)
+        .output()
+        .unwrap();
+
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        stdout.contains("use --repo to include them"),
+        "gist mode must warn about file-backed steps: {stdout}"
+    );
+    let gist = std::fs::read_to_string(&stdin_capture).unwrap();
+    assert!(gist.contains("schema_version = 1"));
 }

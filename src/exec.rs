@@ -33,6 +33,7 @@ pub fn resolve(name: &str) -> String {
         }
         "op" => std::env::var("TATU_OP_BIN").unwrap_or_else(|_| "op".to_string()),
         "gh" => std::env::var("TATU_GH_BIN").unwrap_or_else(|_| "gh".to_string()),
+        "git" => std::env::var("TATU_GIT_BIN").unwrap_or_else(|_| "git".to_string()),
         n => n.to_string(),
     }
 }

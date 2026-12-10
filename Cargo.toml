@@ -1,6 +1,6 @@
 [package]
 name = "tatu"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Tatu — a Rust CLI that makes every new machine home. Idempotent, declarative setup replication for Claude Code / Cursor."
 license = "MIT"

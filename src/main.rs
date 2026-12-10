@@ -138,8 +138,10 @@ enum Command {
     },
     /// Ship the manifest to the curator as a secret gist via the gh CLI.
     /// Manifest-only: files/ payloads never leave this machine; masked
-    /// lines are shown before sending; cmd steps are flagged. Prints the
-    /// gist URL to hand to the curator.
+    /// lines are shown before sending; cmd steps are flagged. With
+    /// --repo NAME: create/update a private GitHub repo carrying the
+    /// manifest plus files/ (secret gate + confirmation first). Prints
+    /// the gist URL or the repo URL to hand to the curator.
     Submit {
         /// Short note appended to the gist description
         #[arg(long, value_name = "TEXT")]
@@ -147,6 +149,10 @@ enum Command {
         /// Skip the confirmation prompt
         #[arg(long)]
         yes: bool,
+        /// Ship to a private repo of this name (manifest + files/)
+        /// instead of a secret gist
+        #[arg(long, value_name = "NAME")]
+        repo: Option<String>,
     },
 }
 
@@ -206,8 +212,14 @@ fn run(cli: Cli) -> Result<ExitCode> {
             init::run_init(&cli.manifest, force, all, dump)?;
             Ok(ExitCode::SUCCESS)
         }
-        Command::Submit { note, yes } => {
-            submit::run_submit(&cli.manifest, &cli.overlays, note.as_deref(), yes)?;
+        Command::Submit { note, yes, repo } => {
+            submit::run_submit(
+                &cli.manifest,
+                &cli.overlays,
+                note.as_deref(),
+                yes,
+                repo.as_deref(),
+            )?;
             Ok(ExitCode::SUCCESS)
         }
         Command::Plan { only, skip } => show(

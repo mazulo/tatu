@@ -161,6 +161,7 @@ What the non-obvious flags do:
 | `--force` | init | Overwrite an existing manifest |
 | `--dump` | init | Print the machine inventory as JSON and exit |
 | `--note` | submit | Short note appended to the gist description |
+| `--repo NAME` | submit | Ship to a private GitHub repo of that name (manifest + files/) instead of a gist; secret-shape scan on files/ gates the push, existing repos get an update push |
 
 `--yes` means something different per command, on purpose — read it as
 "no more questions" for that command's gate, not one shared switch.
