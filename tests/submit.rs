@@ -45,14 +45,23 @@ fn write_fake_gh(dir: &Path) -> PathBuf {
     script
 }
 
-/// Fake `git`: records argv one arg per line, always succeeds.
+/// Fake `git`: records its CWD and argv one arg per line, always
+/// succeeds unless a mode env var says otherwise.
 fn write_fake_git(dir: &Path) -> PathBuf {
     let script = dir.join("git");
     std::fs::write(
         &script,
         concat!(
             "#!/bin/sh\n",
+            "printf 'PWD:%s\\n' \"$PWD\" >> \"$FAKE_GIT_CALLS\"\n",
             "printf '%s\\n' \"$@\" >> \"$FAKE_GIT_CALLS\"\n",
+            "printf -- '----\\n' >> \"$FAKE_GIT_CALLS\"\n",
+            "if [ \"$FAKE_GIT_NOTHING_TO_COMMIT\" = 1 ]; then\n",
+            "  case \"$*\" in *commit*)\n",
+            "    echo \"nothing to commit, working tree clean\"\n",
+            "    exit 1\n",
+            "  ;; esac\n",
+            "fi\n",
             "exit 0\n",
         ),
     )
@@ -508,6 +517,26 @@ fn lines_of(path: &Path) -> Vec<String> {
         .collect()
 }
 
+/// The fake git records one block per invocation: `PWD:<dir>` followed
+/// by argv, separated by `----`.
+fn git_invocations(path: &Path) -> Vec<Vec<String>> {
+    let mut invocations: Vec<Vec<String>> = Vec::new();
+    let mut current: Vec<String> = Vec::new();
+    for line in lines_of(path) {
+        if line == "----" {
+            if !current.is_empty() {
+                invocations.push(std::mem::take(&mut current));
+            }
+        } else {
+            current.push(line);
+        }
+    }
+    if !current.is_empty() {
+        invocations.push(current);
+    }
+    invocations
+}
+
 #[test]
 fn submit_repo_ships_manifest_and_files_to_a_private_repo() {
     let fx = RepoFixture::new();
@@ -612,10 +641,50 @@ fn submit_repo_updates_an_existing_repo() {
         stdout.contains("already exists"),
         "existing repo should be handled as an update: {stdout}"
     );
-    let git = lines_of(&fx.dir.path().join("git-calls.txt"));
+    let git = git_invocations(&fx.dir.path().join("git-calls.txt"));
     assert!(
-        git.contains(&"push".to_string()),
+        git.iter().any(|c| c[3] == "push"),
         "an existing repo must still get the push"
+    );
+    // Update mode: align to the remote tip so the push fast-forwards
+    // instead of dying on non-fast-forward.
+    assert!(
+        git.iter().any(|c| c[3] == "fetch"),
+        "update mode must fetch the remote tip"
+    );
+    assert!(
+        git.iter().any(|c| c[3] == "reset"),
+        "update mode must reset to the remote tip"
+    );
+}
+
+#[test]
+fn submit_repo_tolerates_a_clean_re_run() {
+    // Re-submitting with nothing new: git commit prints "nothing to
+    // commit" on STDOUT and exits 1; that is a happy no-op, not a
+    // failure.
+    let fx = RepoFixture::new();
+    let out = fx.run(
+        &[
+            "submit",
+            "--manifest",
+            fx.manifest.to_str().unwrap(),
+            "--repo",
+            "test-setup",
+            "--yes",
+        ],
+        &[("FAKE_GIT_NOTHING_TO_COMMIT", "1")],
+    );
+
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let git = git_invocations(&fx.dir.path().join("git-calls.txt"));
+    assert!(
+        git.iter().any(|c| c[3] == "push"),
+        "a clean re-run must still push"
     );
 }
 

@@ -300,6 +300,10 @@ fn submit_repo(
         }
     }
     println!("target:  private repo on your GitHub account");
+    println!(
+        "note:    the manifest ships UNREDACTED (receivers need the real \
+         values; op:// references are expected and safe)"
+    );
 
     if !findings.is_empty() && yes {
         bail!(
@@ -351,26 +355,56 @@ fn submit_repo(
     }
 
     let remote = format!("git@github.com:{login}/{name}.git");
+    // Every git call is pinned to the manifest's directory (-C): running
+    // in the user's CWD would add and push unrelated files and rewrite
+    // an unrelated repo's remote and branch (adversarial review blocker).
+    let dir_str = dir.display().to_string();
+    let manifest_name = manifest
+        .file_name()
+        .and_then(|s| s.to_str())
+        .context("manifest path has no file name")?;
     let git = |args: &[&str]| {
-        exec::run("git", args, GIT_TIMEOUT)
+        let mut full: Vec<String> = vec!["-C".to_string(), dir_str.clone()];
+        full.extend(args.iter().map(|s| s.to_string()));
+        let refs: Vec<&str> = full.iter().map(|s| s.as_str()).collect();
+        exec::run("git", &refs, GIT_TIMEOUT)
             .with_context(|| "failed to run git (is it installed and on PATH?)")
     };
     // git init on an existing repo reinitializes and exits 0.
     git(&["init"])?;
-    git(&["add", "-A"])?;
+    let remote_add = git(&["remote", "add", "origin", &remote])?;
+    if !remote_add.success() {
+        git(&["remote", "set-url", "origin", &remote])?;
+    }
+    // Ship exactly the manifest plus files/ — never `add -A`: the
+    // directory may hold unrelated files, notes or state that must not
+    // be published.
+    if files_dir.is_dir() {
+        git(&["add", manifest_name, "files"])?;
+    } else {
+        git(&["add", manifest_name])?;
+    }
+    // Update mode: align the local branch to the remote tip so the
+    // push fast-forwards instead of dying on non-fast-forward. A fetch
+    // failure (fresh empty repo) just skips the alignment.
+    let fetch = git(&["fetch", "origin", "main"])?;
+    if fetch.success() {
+        git(&["reset", "--soft", "FETCH_HEAD"])?;
+    }
+    git(&["branch", "-M", "main"])?;
     let commit = git(&["commit", "-m", "chore: tatu manifest + sources"])?;
-    if !commit.success() && !commit.stderr.contains("nothing to commit") {
+    // "nothing to commit" is git's happy no-op, and it prints to STDOUT
+    // (to stderr only with hints); check both.
+    if !commit.success()
+        && !commit.stdout.contains("nothing to commit")
+        && !commit.stderr.contains("nothing to commit")
+    {
         bail!(
             "git commit failed (exit {:?}): {}",
             commit.code,
             report::stderr_tail(&commit.stderr, 200)
         );
     }
-    let remote_add = git(&["remote", "add", "origin", &remote])?;
-    if !remote_add.success() {
-        git(&["remote", "set-url", "origin", &remote])?;
-    }
-    git(&["branch", "-M", "main"])?;
     let push = git(&["push", "-u", "origin", "main"])?;
     if !push.success() {
         bail!(
